@@ -1,0 +1,2 @@
+# flutter_wire_frame_dungeon
+Flutterで作られたWizardryライクなワイヤーフレームのダンジョンゲームを目指す。
