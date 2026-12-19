@@ -1,5 +1,3 @@
-enum DungeonTile { wall, floor }
-
 enum Direction {
   north,
   east,
@@ -18,6 +16,13 @@ enum Direction {
     east => south,
     south => west,
     west => north,
+  };
+
+  Direction get opposite => switch (this) {
+    north => south,
+    east => west,
+    south => north,
+    west => east,
   };
 }
 
@@ -42,104 +47,99 @@ final class GridPosition {
   int get hashCode => Object.hash(x, y);
 }
 
+final class DungeonCell {
+  DungeonCell({required this.isWalkable, Set<Direction> walls = const {}})
+    : walls = Set.unmodifiable(walls);
+
+  final bool isWalkable;
+  final Set<Direction> walls;
+
+  bool hasWall(Direction direction) => walls.contains(direction);
+}
+
+DungeonCell _floorCell({Set<Direction> walls = const {}}) =>
+    DungeonCell(isWalkable: true, walls: walls);
+
 final class DungeonMap {
-  DungeonMap(List<List<DungeonTile>> tiles)
-    : _tiles = List.unmodifiable(
-        tiles.map((row) => List<DungeonTile>.unmodifiable(row)),
+  DungeonMap(List<List<DungeonCell>> cells)
+    : _cells = List.unmodifiable(
+        cells.map((row) => List<DungeonCell>.unmodifiable(row)),
       ) {
-    if (_tiles.isEmpty || _tiles.first.isEmpty) {
-      throw ArgumentError.value(tiles, 'tiles', 'Map must not be empty.');
+    if (_cells.isEmpty || _cells.first.isEmpty) {
+      throw ArgumentError.value(cells, 'cells', 'Map must not be empty.');
     }
 
-    final width = _tiles.first.length;
-    if (_tiles.any((row) => row.length != width)) {
+    final width = _cells.first.length;
+    if (_cells.any((row) => row.length != width)) {
       throw ArgumentError.value(
-        tiles,
-        'tiles',
+        cells,
+        'cells',
         'Map rows must have equal width.',
       );
     }
   }
 
   static final fixed = DungeonMap([
+    [_floorCell(), _floorCell(), _floorCell(), _floorCell(), _floorCell()],
     [
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
+      _floorCell(),
+      _floorCell(),
+      _floorCell(),
+      _floorCell(walls: {Direction.west}),
+      _floorCell(),
     ],
     [
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.wall,
+      _floorCell(),
+      _floorCell(walls: {Direction.east}),
+      _floorCell(walls: {Direction.west}),
+      _floorCell(walls: {Direction.south}),
+      _floorCell(),
     ],
     [
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.wall,
+      _floorCell(),
+      _floorCell(),
+      _floorCell(walls: {Direction.south}),
+      _floorCell(walls: {Direction.north}),
+      _floorCell(),
     ],
     [
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.wall,
-    ],
-    [
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.wall,
-    ],
-    [
-      DungeonTile.wall,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.floor,
-      DungeonTile.wall,
-    ],
-    [
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
-      DungeonTile.wall,
+      _floorCell(),
+      _floorCell(),
+      _floorCell(walls: {Direction.north}),
+      _floorCell(),
+      _floorCell(),
     ],
   ]);
 
   static const startPosition = GridPosition(1, 1);
 
-  final List<List<DungeonTile>> _tiles;
+  final List<List<DungeonCell>> _cells;
 
-  int get width => _tiles.first.length;
-  int get height => _tiles.length;
+  int get width => _cells.first.length;
+  int get height => _cells.length;
 
   bool isWalkable(GridPosition position) =>
       position.x >= 0 &&
       position.x < width &&
       position.y >= 0 &&
       position.y < height &&
-      _tiles[position.y][position.x] == DungeonTile.floor;
+      _cells[position.y][position.x].isWalkable;
+
+  bool hasWall(GridPosition position, Direction direction) {
+    if (!isWalkable(position)) {
+      return true;
+    }
+
+    final destination = position.step(direction);
+    if (!isWalkable(destination)) {
+      return true;
+    }
+
+    final cell = _cells[position.y][position.x];
+    final adjacentCell = _cells[destination.y][destination.x];
+    // Either cell can declare a shared wall; it blocks movement both ways.
+    return cell.hasWall(direction) || adjacentCell.hasWall(direction.opposite);
+  }
 }
 
 final class PlayerState {
@@ -160,11 +160,10 @@ final class PlayerState {
       PlayerState(position: position, facing: facing.turnRight());
 
   PlayerState moveForward(DungeonMap map) {
-    final nextPosition = position.step(facing);
-    if (!map.isWalkable(nextPosition)) {
+    if (map.hasWall(position, facing)) {
       return this;
     }
 
-    return PlayerState(position: nextPosition, facing: facing);
+    return PlayerState(position: position.step(facing), facing: facing);
   }
 }

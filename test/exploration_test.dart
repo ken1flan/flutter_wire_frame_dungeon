@@ -13,6 +13,7 @@ void main() {
 
       expect(player.position, DungeonMap.startPosition);
       expect(DungeonMap.fixed.isWalkable(player.position), isTrue);
+      expect(DungeonMap.fixed.hasWall(player.position, player.facing), isFalse);
       expect(
         DungeonMap.fixed.isWalkable(player.position.step(player.facing)),
         isTrue,
@@ -21,64 +22,58 @@ void main() {
 
     test('マップ外の座標は通行不可', () {
       final map = DungeonMap([
-        [DungeonTile.floor, DungeonTile.floor],
-        [DungeonTile.floor, DungeonTile.floor],
+        [_floorCell(), _floorCell()],
+        [_floorCell(), _floorCell()],
       ]);
 
       expect(map.isWalkable(const GridPosition(-1, 0)), isFalse);
       expect(map.isWalkable(const GridPosition(0, 2)), isFalse);
+      expect(map.hasWall(const GridPosition(0, 0), Direction.north), isTrue);
     });
 
     test('空または矩形でないマップを拒否する', () {
       expect(() => DungeonMap([]), throwsArgumentError);
       expect(
         () => DungeonMap([
-          [DungeonTile.floor],
-          [DungeonTile.floor, DungeonTile.wall],
+          [_floorCell()],
+          [_floorCell(), _floorCell()],
         ]),
         throwsArgumentError,
       );
     });
+
+    test('歩けないマスは通行不可', () {
+      final map = DungeonMap([
+        [_floorCell(), DungeonCell(isWalkable: false)],
+      ]);
+
+      expect(map.isWalkable(const GridPosition(0, 0)), isTrue);
+      expect(map.isWalkable(const GridPosition(1, 0)), isFalse);
+      expect(map.hasWall(const GridPosition(0, 0), Direction.east), isTrue);
+    });
+
+    test('片側に定義した壁も両方向からの移動を防ぐ', () {
+      final map = DungeonMap.fixed;
+      final eastbound = PlayerState(
+        position: const GridPosition(2, 1),
+        facing: Direction.east,
+      );
+      final westbound = PlayerState(
+        position: const GridPosition(3, 1),
+        facing: Direction.west,
+      );
+
+      expect(map.hasWall(eastbound.position, Direction.east), isTrue);
+      expect(map.hasWall(westbound.position, Direction.west), isTrue);
+      expect(eastbound.moveForward(map).position, eastbound.position);
+      expect(westbound.moveForward(map).position, westbound.position);
+    });
   });
 
   group('PlayerState', () {
-    final openMap = DungeonMap([
-      [
-        DungeonTile.wall,
-        DungeonTile.wall,
-        DungeonTile.wall,
-        DungeonTile.wall,
-        DungeonTile.wall,
-      ],
-      [
-        DungeonTile.wall,
-        DungeonTile.floor,
-        DungeonTile.floor,
-        DungeonTile.floor,
-        DungeonTile.wall,
-      ],
-      [
-        DungeonTile.wall,
-        DungeonTile.floor,
-        DungeonTile.floor,
-        DungeonTile.floor,
-        DungeonTile.wall,
-      ],
-      [
-        DungeonTile.wall,
-        DungeonTile.floor,
-        DungeonTile.floor,
-        DungeonTile.floor,
-        DungeonTile.wall,
-      ],
-      [
-        DungeonTile.wall,
-        DungeonTile.wall,
-        DungeonTile.wall,
-        DungeonTile.wall,
-        DungeonTile.wall,
-      ],
-    ]);
+    final openMap = DungeonMap(
+      List.generate(5, (_) => List.generate(5, (_) => _floorCell())),
+    );
 
     test('向いている各方向へ1マス移動する', () {
       const start = GridPosition(2, 2);
@@ -123,7 +118,7 @@ void main() {
 
     test('壁やマップ外へは移動しない', () {
       final wallAhead = PlayerState(
-        position: const GridPosition(3, 1),
+        position: const GridPosition(3, 2),
         facing: Direction.south,
       );
       final atEdge = PlayerState(
@@ -131,8 +126,8 @@ void main() {
         facing: Direction.west,
       );
       final edgeMap = DungeonMap([
-        [DungeonTile.floor, DungeonTile.floor],
-        [DungeonTile.floor, DungeonTile.floor],
+        [_floorCell(), _floorCell()],
+        [_floorCell(), _floorCell()],
       ]);
 
       expect(
@@ -143,3 +138,6 @@ void main() {
     });
   });
 }
+
+DungeonCell _floorCell({Set<Direction> walls = const {}}) =>
+    DungeonCell(isWalkable: true, walls: walls);
