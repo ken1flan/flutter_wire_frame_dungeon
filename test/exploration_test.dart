@@ -4,11 +4,11 @@ import 'package:flutter_wire_frame_dungeon/exploration.dart';
 
 void main() {
   group('DungeonMap', () {
-    test('fixed map has a walkable start position', () {
+    test('固定マップの開始位置は通行可能', () {
       expect(DungeonMap.fixed.isWalkable(DungeonMap.startPosition), isTrue);
     });
 
-    test('initial player faces a walkable tile', () {
+    test('初期プレイヤーは通行可能なマスを向く', () {
       final player = PlayerState.initial;
 
       expect(player.position, DungeonMap.startPosition);
@@ -19,7 +19,7 @@ void main() {
       );
     });
 
-    test('positions outside the map are not walkable', () {
+    test('マップ外の座標は通行不可', () {
       final map = DungeonMap([
         [DungeonTile.floor, DungeonTile.floor],
         [DungeonTile.floor, DungeonTile.floor],
@@ -29,7 +29,7 @@ void main() {
       expect(map.isWalkable(const GridPosition(0, 2)), isFalse);
     });
 
-    test('rejects empty or non-rectangular maps', () {
+    test('空または矩形でないマップを拒否する', () {
       expect(() => DungeonMap([]), throwsArgumentError);
       expect(
         () => DungeonMap([
@@ -80,7 +80,7 @@ void main() {
       ],
     ]);
 
-    test('moves one tile in every facing direction', () {
+    test('向いている各方向へ1マス移動する', () {
       const start = GridPosition(2, 2);
       final expectedPositions = {
         Direction.north: const GridPosition(2, 1),
@@ -96,7 +96,7 @@ void main() {
       }
     });
 
-    test('turns left and right while preserving position', () {
+    test('位置を保って左右に旋回する', () {
       const position = GridPosition(2, 2);
       const expectedLeft = {
         Direction.north: Direction.west,
@@ -121,7 +121,7 @@ void main() {
       }
     });
 
-    test('does not move into a wall or beyond the map', () {
+    test('壁やマップ外へは移動しない', () {
       final wallAhead = PlayerState(
         position: const GridPosition(3, 1),
         facing: Direction.south,
