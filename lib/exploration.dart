@@ -112,6 +112,7 @@ final class DungeonMap {
   ]);
 
   static const startPosition = GridPosition(1, 1);
+  static const exitPosition = GridPosition(4, 4);
 
   final List<List<DungeonCell>> _cells;
 

@@ -29,6 +29,49 @@ void main() {
     expect(beforeWall.attack, throwsStateError);
   });
 
+  test('敵を倒さなくても出口へ到達して帰還できる', () {
+    expect(DungeonMap.fixed.isWalkable(DungeonMap.exitPosition), isTrue);
+
+    var state = GameState.initial.turnLeft().moveForward().turnRight();
+    for (var i = 0; i < 3; i++) {
+      state = state.moveForward();
+      expect(state.inBattle, isFalse);
+      expect(state.hasReturned, isFalse);
+    }
+    state = state.turnRight();
+    for (var i = 0; i < 4; i++) {
+      state = state.moveForward();
+    }
+
+    expect(state.hasReturned, isTrue);
+    expect(state.player, PlayerState.initial);
+    expect(state.playerHp, GameState.maxPlayerHp);
+    expect(state.enemyDefeated, isFalse);
+    expect(state.moveForward, throwsStateError);
+    expect(state.turnLeft, throwsStateError);
+    expect(state.turnRight, throwsStateError);
+  });
+
+  test('敵を倒した後も出口へ到達し、帰還待ちから操作できない', () {
+    var state = GameState.initial.moveForward().turnRight().moveForward();
+    for (var i = 0; i < 3; i++) {
+      state = state.attack().state;
+    }
+
+    expect(state.enemyDefeated, isTrue);
+    expect(state.playerHp, 2);
+    state = state.turnLeft().moveForward().moveForward().turnRight();
+    state = state.moveForward().moveForward();
+
+    expect(state.hasReturned, isTrue);
+    expect(state.player, PlayerState.initial);
+    expect(state.playerHp, 2);
+    expect(state.enemyDefeated, isTrue);
+    expect(state.moveForward, throwsStateError);
+    expect(state.turnLeft, throwsStateError);
+    expect(state.turnRight, throwsStateError);
+  });
+
   test('先攻と反撃の後、敵を倒すと反撃せず残HPを維持する', () {
     final first = encounter().attack();
     expect(first.outcome, CombatOutcome.ongoing);
