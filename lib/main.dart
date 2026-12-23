@@ -49,7 +49,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   }
 
   void _perform(_ExplorationAction action) {
-    if (_game.inBattle || _result != null) return;
+    if (_game.inBattle || _game.hasReturned || _result != null) return;
     setState(() {
       _game = switch (action) {
         _ExplorationAction.forward => _game.moveForward(),
@@ -83,9 +83,21 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     });
   }
 
+  void _restart() {
+    if (!_game.hasReturned) return;
+    setState(() {
+      _game = GameState.initial;
+      _battleMessage = null;
+    });
+  }
+
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event.logicalKey == LogicalKeyboardKey.space ||
         event.logicalKey == LogicalKeyboardKey.enter) {
+      if (_game.hasReturned) {
+        if (event is KeyDownEvent) _restart();
+        return KeyEventResult.handled;
+      }
       if (_result == null && !_game.inBattle) return KeyEventResult.ignored;
       if (event is KeyDownEvent) {
         if (_result != null) {
@@ -176,6 +188,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                           '${result.outcome == CombatOutcome.defeat ? '\n入口に戻り、HPが全回復し、敵が復活した。' : ''}',
                         ),
                       ),
+                    if (_game.hasReturned)
+                      Center(child: _messageBox('帰還完了！\n再出発できます。')),
                   ],
                 ),
               ),
@@ -190,6 +204,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                           Expanded(child: _button('確認', _confirmResult))
                         else if (_game.inBattle)
                           Expanded(child: _button('攻撃', _attack))
+                        else if (_game.hasReturned)
+                          Expanded(child: _button('再出発', _restart))
                         else ...[
                           Expanded(
                             child: _button(

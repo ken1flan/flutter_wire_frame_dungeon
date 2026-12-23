@@ -229,6 +229,120 @@ void main() {
     });
   }
 
+  for (final keyboard in [true, false]) {
+    testWidgets('${keyboard ? 'キーボード' : 'タッチ'}で戦闘から帰還し再出発する', (tester) async {
+      await tester.pumpWidget(const MyApp());
+
+      Future<void> press(LogicalKeyboardKey key, String label) async {
+        if (keyboard) {
+          await tester.sendKeyEvent(key);
+          await tester.pump();
+        } else {
+          await tester.tap(find.text(label));
+          await tester.pump();
+        }
+      }
+
+      await press(LogicalKeyboardKey.keyW, '前進');
+      await press(LogicalKeyboardKey.keyD, '右旋回');
+      await press(LogicalKeyboardKey.keyW, '前進');
+      expect(find.text('敵が現れた！'), findsOneWidget);
+
+      for (var i = 0; i < 3; i++) {
+        await press(LogicalKeyboardKey.space, '攻撃');
+      }
+      expect(find.textContaining('勝利！'), findsOneWidget);
+      await press(LogicalKeyboardKey.enter, '確認');
+
+      await press(LogicalKeyboardKey.keyA, '左旋回');
+      await press(LogicalKeyboardKey.keyW, '前進');
+      await press(LogicalKeyboardKey.keyW, '前進');
+      await press(LogicalKeyboardKey.keyD, '右旋回');
+      await press(LogicalKeyboardKey.keyW, '前進');
+      await press(LogicalKeyboardKey.keyW, '前進');
+
+      expect(find.text('帰還完了！\n再出発できます。'), findsOneWidget);
+      expect(_player(tester).position, DungeonMap.startPosition);
+      expect(_player(tester).facing, Direction.east);
+      expect(find.text('HP: 2 / 10'), findsOneWidget);
+      expect(find.text('前進'), findsNothing);
+      expect(find.text('攻撃'), findsNothing);
+
+      if (keyboard) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      } else {
+        await tester.tap(find.text('再出発'));
+      }
+      await tester.pump();
+
+      expect(find.text('帰還完了！\n再出発できます。'), findsNothing);
+      expect(find.text('HP: 10 / 10'), findsOneWidget);
+      expect(_player(tester).position, DungeonMap.startPosition);
+      expect(_player(tester).facing, Direction.east);
+      await press(LogicalKeyboardKey.keyW, '前進');
+      await press(LogicalKeyboardKey.keyD, '右旋回');
+      await press(LogicalKeyboardKey.keyW, '前進');
+      expect(find.text('HP: 10 / 10    敵 HP: 12 / 12'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('帰還完了時は Enter でも再出発できる', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await _reachExitWithoutCombat(tester);
+    expect(find.text('再出発'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    expect(find.text('帰還完了！\n再出発できます。'), findsNothing);
+    expect(find.text('HP: 10 / 10'), findsOneWidget);
+    expect(_player(tester).position, DungeonMap.startPosition);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [
+    const Size(320, 568),
+    const Size(390, 844),
+    const Size(844, 390),
+    const Size(1280, 720),
+  ]) {
+    testWidgets('$size で帰還完了と再出発ボタンを表示する', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      final hasInsets = size == const Size(390, 844);
+      if (hasInsets) {
+        tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+        addTearDown(tester.view.resetPadding);
+      }
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(const MyApp());
+      await _reachExitWithoutCombat(tester);
+
+      final viewRect = tester.getRect(find.byType(DungeonView));
+      final returnMessage = tester.getRect(find.text('帰還完了！\n再出発できます。'));
+      final button = find.ancestor(
+        of: find.text('再出発'),
+        matching: find.byType(ElevatedButton),
+      );
+      final buttonRect = tester.getRect(button);
+      expect(returnMessage.top, greaterThanOrEqualTo(viewRect.top));
+      expect(returnMessage.bottom, lessThanOrEqualTo(viewRect.bottom));
+      expect(buttonRect.width, greaterThanOrEqualTo(48));
+      expect(buttonRect.height, greaterThanOrEqualTo(48));
+      expect(buttonRect.left, greaterThanOrEqualTo(0));
+      expect(buttonRect.right, lessThanOrEqualTo(size.width));
+      expect(
+        buttonRect.bottom,
+        lessThanOrEqualTo(size.height - (hasInsets ? 24 : 0)),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('敗北結果は戦闘時HPと復帰を示し、確認後に初期状態から再遭遇する', (tester) async {
     final battle = GameState.inBattle(
       player: const PlayerState(
@@ -420,6 +534,20 @@ void main() {
 
 PlayerState _player(WidgetTester tester) =>
     tester.widget<DungeonView>(find.byType(DungeonView)).player;
+
+Future<void> _reachExitWithoutCombat(WidgetTester tester) async {
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+  for (var i = 0; i < 3; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+  }
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+  for (var i = 0; i < 4; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+  }
+  await tester.pump();
+}
 
 DungeonPainter _painter(WidgetTester tester) =>
     tester

@@ -24,6 +24,7 @@ final class GameState {
     required this.playerHp,
     required this.enemyHp,
     required this.enemyDefeated,
+    required this.hasReturned,
   });
 
   factory GameState.inBattle({
@@ -57,6 +58,7 @@ final class GameState {
       playerHp: playerHp,
       enemyHp: enemyHp,
       enemyDefeated: false,
+      hasReturned: false,
     );
   }
 
@@ -71,12 +73,14 @@ final class GameState {
     playerHp: maxPlayerHp,
     enemyHp: null,
     enemyDefeated: false,
+    hasReturned: false,
   );
 
   final PlayerState player;
   final int playerHp;
   final int? enemyHp;
   final bool enemyDefeated;
+  final bool hasReturned;
 
   bool get inBattle => enemyHp != null;
 
@@ -85,6 +89,16 @@ final class GameState {
     final moved = player.moveForward(DungeonMap.fixed);
     if (identical(moved, player)) return this;
 
+    if (moved.position == DungeonMap.exitPosition) {
+      return GameState._(
+        player: PlayerState.initial,
+        playerHp: playerHp,
+        enemyHp: null,
+        enemyDefeated: enemyDefeated,
+        hasReturned: true,
+      );
+    }
+
     return GameState._(
       player: moved,
       playerHp: playerHp,
@@ -92,6 +106,7 @@ final class GameState {
           ? maxEnemyHp
           : null,
       enemyDefeated: enemyDefeated,
+      hasReturned: false,
     );
   }
 
@@ -122,6 +137,7 @@ final class GameState {
           playerHp: playerHp,
           enemyHp: null,
           enemyDefeated: true,
+          hasReturned: false,
         ),
         outcome: CombatOutcome.victory,
         playerHpAfter: playerHp,
@@ -145,6 +161,7 @@ final class GameState {
         playerHp: remainingPlayerHp,
         enemyHp: remainingEnemyHp,
         enemyDefeated: false,
+        hasReturned: false,
       ),
       outcome: CombatOutcome.ongoing,
       playerHpAfter: remainingPlayerHp,
@@ -157,11 +174,15 @@ final class GameState {
     playerHp: playerHp,
     enemyHp: null,
     enemyDefeated: enemyDefeated,
+    hasReturned: false,
   );
 
   void _requireExploration() {
     if (inBattle) {
       throw StateError('Cannot move or turn during battle.');
+    }
+    if (hasReturned) {
+      throw StateError('Cannot move or turn after returning.');
     }
   }
 }
