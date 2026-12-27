@@ -32,41 +32,68 @@ final class PlayerProgression {
       PlayerProgression.fromExperience(experience + victoryExperience);
 }
 
+final class PartyMemberState {
+  const PartyMemberState({required this.progression, required this.hp});
+
+  static const initial = PartyMemberState(
+    progression: PlayerProgression.initial,
+    hp: GameState.initialPlayerMaxHp,
+  );
+
+  final PlayerProgression progression;
+  final int hp;
+
+  int get maxHp => progression.maxHp;
+  bool get isAlive => hp > 0;
+}
+
 final class AttackResult {
-  const AttackResult({
+  AttackResult({
     required this.state,
     required this.outcome,
-    required this.playerHpAfter,
+    required List<PartyMemberState> partyAfter,
+    required List<int> attackDamageByMember,
+    required List<int> experienceGainedByMember,
+    required List<bool> leveledUpByMember,
     required this.enemyHpAfter,
-    required this.experienceGained,
-    required this.leveledUp,
-  });
+    required this.counterTargetIndex,
+    required this.counterDamage,
+  }) : partyAfter = List.unmodifiable(partyAfter),
+       attackDamageByMember = List.unmodifiable(attackDamageByMember),
+       experienceGainedByMember = List.unmodifiable(experienceGainedByMember),
+       leveledUpByMember = List.unmodifiable(leveledUpByMember);
 
   final GameState state;
   final CombatOutcome outcome;
 
-  /// HP after the attack and before any defeat reset.
-  final int playerHpAfter;
+  /// Party status at the end of the battle turn, before a defeat reset.
+  final List<PartyMemberState> partyAfter;
+  final List<int> attackDamageByMember;
+  final List<int> experienceGainedByMember;
+  final List<bool> leveledUpByMember;
   final int enemyHpAfter;
-  final int experienceGained;
-  final bool leveledUp;
+  final int? counterTargetIndex;
+  final int counterDamage;
+
+  int get experienceGained =>
+      experienceGainedByMember.fold(0, (total, gained) => total + gained);
+
+  bool get leveledUp => leveledUpByMember.any((leveledUp) => leveledUp);
 }
 
 final class GameState {
-  const GameState._({
+  GameState._({
     required this.player,
-    required this.progression,
-    required this.playerHp,
+    required List<PartyMemberState> party,
     required this.enemyHp,
     required this.enemyDefeated,
     required this.hasReturned,
-  });
+  }) : party = List.unmodifiable(party);
 
   factory GameState.inBattle({
     required PlayerState player,
-    required int playerHp,
     required int enemyHp,
-    PlayerProgression progression = PlayerProgression.initial,
+    List<PartyMemberState> party = initialParty,
   }) {
     if (player.position != enemyPosition) {
       throw ArgumentError.value(
@@ -75,12 +102,21 @@ final class GameState {
         'Must be on the enemy position.',
       );
     }
-    if (playerHp < 1 || playerHp > progression.maxHp) {
+    if (party.length != 2 || party.every((member) => !member.isAlive)) {
       throw ArgumentError.value(
-        playerHp,
-        'playerHp',
-        'Must be between 1 and ${progression.maxHp}.',
+        party,
+        'party',
+        'Must contain exactly two members and at least one living member.',
       );
+    }
+    for (final member in party) {
+      if (member.hp < 0 || member.hp > member.maxHp) {
+        throw ArgumentError.value(
+          member.hp,
+          'party',
+          'Each member HP must be between 0 and ${member.maxHp}.',
+        );
+      }
     }
     if (enemyHp < 1 || enemyHp > maxEnemyHp) {
       throw ArgumentError.value(
@@ -91,8 +127,7 @@ final class GameState {
     }
     return GameState._(
       player: player,
-      progression: progression,
-      playerHp: playerHp,
+      party: party,
       enemyHp: enemyHp,
       enemyDefeated: false,
       hasReturned: false,
@@ -104,25 +139,26 @@ final class GameState {
   static const maxEnemyHp = 12;
   static const enemyDamage = 4;
   static const enemyPosition = GridPosition(2, 2);
+  static const initialParty = [
+    PartyMemberState.initial,
+    PartyMemberState.initial,
+  ];
 
-  static const initial = GameState._(
+  static final initial = GameState._(
     player: PlayerState.initial,
-    progression: PlayerProgression.initial,
-    playerHp: initialPlayerMaxHp,
+    party: initialParty,
     enemyHp: null,
     enemyDefeated: false,
     hasReturned: false,
   );
 
   final PlayerState player;
-  final PlayerProgression progression;
-  final int playerHp;
+  final List<PartyMemberState> party;
   final int? enemyHp;
   final bool enemyDefeated;
   final bool hasReturned;
 
   bool get inBattle => enemyHp != null;
-  int get maxPlayerHp => progression.maxHp;
 
   GameState moveForward() {
     _requireExploration();
@@ -132,8 +168,7 @@ final class GameState {
     if (moved.position == DungeonMap.exitPosition) {
       return GameState._(
         player: PlayerState.initial,
-        progression: progression,
-        playerHp: playerHp,
+        party: party,
         enemyHp: null,
         enemyDefeated: enemyDefeated,
         hasReturned: true,
@@ -142,8 +177,7 @@ final class GameState {
 
     return GameState._(
       player: moved,
-      progression: progression,
-      playerHp: playerHp,
+      party: party,
       enemyHp: !enemyDefeated && moved.position == enemyPosition
           ? maxEnemyHp
           : null,
@@ -168,55 +202,89 @@ final class GameState {
       throw StateError('Cannot attack outside battle.');
     }
 
-    final remainingEnemyHp = (currentEnemyHp - playerDamage).clamp(
-      0,
-      maxEnemyHp,
-    );
-    if (remainingEnemyHp == 0) {
-      final nextProgression = progression.afterVictory();
-      return AttackResult(
-        state: GameState._(
-          player: player,
-          progression: nextProgression,
-          playerHp: playerHp,
-          enemyHp: null,
-          enemyDefeated: true,
-          hasReturned: false,
-        ),
-        outcome: CombatOutcome.victory,
-        playerHpAfter: playerHp,
-        enemyHpAfter: 0,
-        experienceGained: PlayerProgression.victoryExperience,
-        leveledUp: nextProgression.level > progression.level,
-      );
+    var remainingEnemyHp = currentEnemyHp;
+    final remainingParty = List<PartyMemberState>.of(party);
+    final attackDamageByMember = List<int>.filled(party.length, 0);
+
+    for (var index = 0; index < party.length; index++) {
+      final member = remainingParty[index];
+      if (!member.isAlive) continue;
+
+      final damage = remainingEnemyHp < playerDamage
+          ? remainingEnemyHp
+          : playerDamage;
+      remainingEnemyHp -= damage;
+      attackDamageByMember[index] = damage;
+      if (remainingEnemyHp == 0) break;
     }
 
-    final remainingPlayerHp = (playerHp - enemyDamage).clamp(0, maxPlayerHp);
-    if (remainingPlayerHp == 0) {
-      return AttackResult(
-        state: _resetExploration(),
-        outcome: CombatOutcome.defeat,
-        playerHpAfter: 0,
-        enemyHpAfter: remainingEnemyHp,
-        experienceGained: 0,
-        leveledUp: false,
+    var counterTargetIndex = -1;
+    var counterDamage = 0;
+    if (remainingEnemyHp > 0) {
+      counterTargetIndex = remainingParty.indexWhere(
+        (member) => member.isAlive,
       );
+      if (counterTargetIndex >= 0) {
+        final target = remainingParty[counterTargetIndex];
+        counterDamage = target.hp < enemyDamage ? target.hp : enemyDamage;
+        remainingParty[counterTargetIndex] = PartyMemberState(
+          progression: target.progression,
+          hp: target.hp - counterDamage,
+        );
+      }
     }
 
-    return AttackResult(
-      state: GameState._(
+    final experienceGainedByMember = List<int>.filled(party.length, 0);
+    final leveledUpByMember = List<bool>.filled(party.length, false);
+    final outcome = remainingEnemyHp == 0
+        ? CombatOutcome.victory
+        : remainingParty.every((member) => !member.isAlive)
+        ? CombatOutcome.defeat
+        : CombatOutcome.ongoing;
+
+    if (outcome == CombatOutcome.victory) {
+      for (var index = 0; index < remainingParty.length; index++) {
+        final member = remainingParty[index];
+        if (!member.isAlive) continue;
+
+        final progression = member.progression.afterVictory();
+        remainingParty[index] = PartyMemberState(
+          progression: progression,
+          hp: member.hp,
+        );
+        experienceGainedByMember[index] = PlayerProgression.victoryExperience;
+        leveledUpByMember[index] = progression.level > member.progression.level;
+      }
+    }
+
+    final nextState = switch (outcome) {
+      CombatOutcome.victory => GameState._(
         player: player,
-        progression: progression,
-        playerHp: remainingPlayerHp,
+        party: remainingParty,
+        enemyHp: null,
+        enemyDefeated: true,
+        hasReturned: false,
+      ),
+      CombatOutcome.defeat => _resetExploration(),
+      CombatOutcome.ongoing => GameState._(
+        player: player,
+        party: remainingParty,
         enemyHp: remainingEnemyHp,
         enemyDefeated: false,
         hasReturned: false,
       ),
-      outcome: CombatOutcome.ongoing,
-      playerHpAfter: remainingPlayerHp,
+    };
+
+    return AttackResult(
+      state: nextState,
+      outcome: outcome,
+      partyAfter: remainingParty,
+      attackDamageByMember: attackDamageByMember,
+      experienceGainedByMember: experienceGainedByMember,
+      leveledUpByMember: leveledUpByMember,
       enemyHpAfter: remainingEnemyHp,
-      experienceGained: 0,
-      leveledUp: false,
+      counterTargetIndex: counterTargetIndex < 0 ? null : counterTargetIndex,
+      counterDamage: counterDamage,
     );
   }
 
@@ -229,8 +297,10 @@ final class GameState {
 
   GameState _resetExploration() => GameState._(
     player: PlayerState.initial,
-    progression: progression,
-    playerHp: maxPlayerHp,
+    party: [
+      for (final member in party)
+        PartyMemberState(progression: member.progression, hp: member.maxHp),
+    ],
     enemyHp: null,
     enemyDefeated: false,
     hasReturned: false,
@@ -238,8 +308,7 @@ final class GameState {
 
   GameState _withPlayer(PlayerState nextPlayer) => GameState._(
     player: nextPlayer,
-    progression: progression,
-    playerHp: playerHp,
+    party: party,
     enemyHp: null,
     enemyDefeated: enemyDefeated,
     hasReturned: false,
