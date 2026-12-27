@@ -86,7 +86,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   void _restart() {
     if (!_game.hasReturned) return;
     setState(() {
-      _game = GameState.initial;
+      _game = _game.restart();
       _battleMessage = null;
     });
   }
@@ -162,11 +162,20 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                         color: Colors.black,
                         child: Padding(
                           padding: const EdgeInsets.all(8),
-                          child: Text(
-                            'HP: $playerHp / ${GameState.maxPlayerHp}'
-                            '${enemyHp != null ? '    敵 HP: $enemyHp / ${GameState.maxEnemyHp}' : ''}',
-                            style: const TextStyle(color: Colors.white),
-                            textAlign: TextAlign.center,
+                          child: Column(
+                            children: [
+                              Text(
+                                'Lv: ${_game.progression.level}    EXP: ${_game.progression.experience}',
+                                style: const TextStyle(color: Colors.white),
+                                textAlign: TextAlign.center,
+                              ),
+                              Text(
+                                'HP: $playerHp / ${_game.maxPlayerHp}'
+                                '${enemyHp != null ? '    敵 HP: $enemyHp / ${GameState.maxEnemyHp}' : ''}',
+                                style: const TextStyle(color: Colors.white),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -182,9 +191,11 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                       Center(
                         child: _messageBox(
                           '${result.outcome == CombatOutcome.victory ? '勝利！' : '敗北…'}\n'
-                          '戦闘終了時 HP: ${result.playerHpAfter} / ${GameState.maxPlayerHp}'
+                          '戦闘終了時 HP: ${result.playerHpAfter} / ${_game.maxPlayerHp}'
                           '  敵 HP: ${result.enemyHpAfter} / ${GameState.maxEnemyHp}\n'
                           '$_battleMessage'
+                          '${result.experienceGained > 0 ? '\nEXP ${result.experienceGained} 獲得！' : ''}'
+                          '${result.leveledUp ? '\nレベルアップ！ Lv ${_game.progression.level}' : ''}'
                           '${result.outcome == CombatOutcome.defeat ? '\n入口に戻り、HPが全回復し、敵が復活した。' : ''}',
                         ),
                       ),
