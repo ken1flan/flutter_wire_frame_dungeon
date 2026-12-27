@@ -6,13 +6,34 @@ void main() {
   GameState encounter() =>
       GameState.initial.moveForward().turnRight().moveForward();
 
+  PartyMemberState member({int experience = 0, int? hp}) {
+    final progression = PlayerProgression.fromExperience(experience);
+    return PartyMemberState(
+      progression: progression,
+      hp: hp ?? progression.maxHp,
+    );
+  }
+
+  GameState battle({
+    List<PartyMemberState>? party,
+    int enemyHp = GameState.maxEnemyHp,
+  }) => GameState.inBattle(
+    player: const PlayerState(
+      position: GameState.enemyPosition,
+      facing: Direction.south,
+    ),
+    enemyHp: enemyHp,
+    party: party ?? GameState.initialParty,
+  );
+
   test('敵のマスへ進入すると遭遇し、戦闘中は移動・旋回できない', () {
     final state = encounter();
 
     expect(state.player.position, const GridPosition(2, 2));
     expect(state.player.facing, Direction.south);
     expect(state.inBattle, isTrue);
-    expect(state.playerHp, 10);
+    expect(state.party, hasLength(2));
+    expect(state.party.map((member) => member.hp), [10, 10]);
     expect(state.enemyHp, 12);
     expect(state.moveForward, throwsStateError);
     expect(state.turnLeft, throwsStateError);
@@ -29,7 +50,7 @@ void main() {
     expect(beforeWall.attack, throwsStateError);
   });
 
-  test('敵を倒さなくても出口へ到達して帰還できる', () {
+  test('敵を倒さなくても出口へ到達し、帰還・再出発で各人を回復する', () {
     expect(DungeonMap.fixed.isWalkable(DungeonMap.exitPosition), isTrue);
 
     var state = GameState.initial.turnLeft().moveForward().turnRight();
@@ -45,60 +66,47 @@ void main() {
 
     expect(state.hasReturned, isTrue);
     expect(state.player, PlayerState.initial);
-    expect(state.playerHp, GameState.initialPlayerMaxHp);
+    expect(state.party.map((member) => member.hp), [10, 10]);
     expect(state.enemyDefeated, isFalse);
     expect(state.moveForward, throwsStateError);
     expect(state.turnLeft, throwsStateError);
     expect(state.turnRight, throwsStateError);
+
+    final restarted = state.restart();
+    expect(restarted.party.map((member) => member.hp), [10, 10]);
+    expect(restarted.enemyDefeated, isFalse);
   });
 
-  test('敵を倒した後も出口へ到達し、帰還待ちから操作できない', () {
-    var state = GameState.initial.moveForward().turnRight().moveForward();
-    for (var i = 0; i < 3; i++) {
-      state = state.attack().state;
-    }
+  test('生存者全員が固定順で攻撃し、敵の反撃は1回だけ', () {
+    final firstTurn = encounter().attack();
 
-    expect(state.enemyDefeated, isTrue);
-    expect(state.playerHp, 2);
-    state = state.turnLeft().moveForward().moveForward().turnRight();
-    state = state.moveForward().moveForward();
+    expect(firstTurn.outcome, CombatOutcome.ongoing);
+    expect(firstTurn.attackDamageByMember, [5, 5]);
+    expect(firstTurn.enemyHpAfter, 2);
+    expect(firstTurn.counterTargetIndex, 0);
+    expect(firstTurn.counterDamage, 4);
+    expect(firstTurn.partyAfter.map((member) => member.hp), [6, 10]);
+    expect(firstTurn.state.enemyHp, 2);
 
-    expect(state.hasReturned, isTrue);
-    expect(state.player, PlayerState.initial);
-    expect(state.playerHp, 2);
-    expect(state.enemyDefeated, isTrue);
-    expect(state.moveForward, throwsStateError);
-    expect(state.turnLeft, throwsStateError);
-    expect(state.turnRight, throwsStateError);
-  });
-
-  test('先攻と反撃の後、敵を倒すと反撃せず残HPを維持する', () {
-    final first = encounter().attack();
-    expect(first.outcome, CombatOutcome.ongoing);
-    expect(first.playerHpAfter, 6);
-    expect(first.enemyHpAfter, 7);
-    expect(first.state.inBattle, isTrue);
-
-    final second = first.state.attack();
-    expect(second.outcome, CombatOutcome.ongoing);
-    expect(second.playerHpAfter, 2);
-    expect(second.enemyHpAfter, 2);
-
-    final victory = second.state.attack();
+    final victory = firstTurn.state.attack();
     expect(victory.outcome, CombatOutcome.victory);
-    expect(victory.playerHpAfter, 2);
+    expect(victory.attackDamageByMember, [2, 0]);
     expect(victory.enemyHpAfter, 0);
-    expect(victory.state.playerHp, 2);
-    expect(victory.experienceGained, 10);
-    expect(victory.leveledUp, isTrue);
-    expect(victory.state.progression.experience, 10);
-    expect(victory.state.progression.level, 2);
-    expect(victory.state.maxPlayerHp, 12);
-    expect(victory.state.player.position, const GridPosition(2, 2));
-    expect(victory.state.player.facing, Direction.south);
-    expect(victory.state.inBattle, isFalse);
-    expect(victory.state.enemyHp, isNull);
+    expect(victory.counterTargetIndex, isNull);
+    expect(victory.partyAfter.map((member) => member.hp), [6, 10]);
+    expect(victory.experienceGainedByMember, [10, 10]);
+    expect(victory.leveledUpByMember, [true, true]);
+    expect(victory.state.party.map((member) => member.progression.experience), [
+      10,
+      10,
+    ]);
+    expect(victory.state.party.map((member) => member.progression.level), [
+      2,
+      2,
+    ]);
+    expect(victory.state.party.map((member) => member.maxHp), [12, 12]);
     expect(victory.state.enemyDefeated, isTrue);
+    expect(victory.state.enemyHp, isNull);
     expect(victory.state.attack, throwsStateError);
 
     final revisit = victory.state
@@ -106,64 +114,65 @@ void main() {
         .turnRight()
         .turnRight()
         .moveForward();
-    expect(revisit.player.position, const GridPosition(2, 2));
+    expect(revisit.player.position, GameState.enemyPosition);
     expect(revisit.inBattle, isFalse);
-    expect(revisit.playerHp, 2);
+    expect(revisit.party.map((member) => member.hp), [6, 10]);
   });
 
-  test('敗北時はHPを0で止め、初期状態に戻して敵を復活させる', () {
-    final battle = GameState.inBattle(
-      player: const PlayerState(
-        position: GridPosition(2, 2),
-        facing: Direction.west,
-      ),
-      playerHp: 3,
-      enemyHp: 12,
-    );
+  test('個人KO後は生存者が戦い、勝利経験値は生存者だけに付与する', () {
+    final firstTurn = battle(party: [member(hp: 3), member()]).attack();
 
-    final defeat = battle.attack();
-    expect(defeat.outcome, CombatOutcome.defeat);
-    expect(defeat.playerHpAfter, 0);
-    expect(defeat.enemyHpAfter, 7);
-    expect(defeat.state.player.position, DungeonMap.startPosition);
-    expect(defeat.state.player.facing, Direction.east);
-    expect(defeat.state.playerHp, 10);
-    expect(defeat.state.inBattle, isFalse);
-    expect(defeat.state.enemyDefeated, isFalse);
+    expect(firstTurn.outcome, CombatOutcome.ongoing);
+    expect(firstTurn.attackDamageByMember, [5, 5]);
+    expect(firstTurn.partyAfter.map((member) => member.hp), [0, 10]);
+    expect(firstTurn.counterTargetIndex, 0);
 
-    final again = defeat.state.moveForward().turnRight().moveForward();
-    expect(again.inBattle, isTrue);
-    expect(again.enemyHp, 12);
+    final victory = firstTurn.state.attack();
+    expect(victory.outcome, CombatOutcome.victory);
+    expect(victory.attackDamageByMember, [0, 2]);
+    expect(victory.partyAfter.map((member) => member.hp), [0, 10]);
+    expect(victory.experienceGainedByMember, [0, 10]);
+    expect(victory.state.party.map((member) => member.progression.experience), [
+      0,
+      10,
+    ]);
   });
 
-  test('戦闘状態には敵の位置と有効なHPが必要', () {
-    const player = PlayerState(
-      position: GridPosition(2, 2),
-      facing: Direction.south,
-    );
+  test('先頭がKO済みなら次の生存者が攻撃と反撃を受ける', () {
+    final turn = battle(party: [member(hp: 0), member()]).attack();
+
+    expect(turn.outcome, CombatOutcome.ongoing);
+    expect(turn.attackDamageByMember, [0, 5]);
+    expect(turn.counterTargetIndex, 1);
+    expect(turn.partyAfter.map((member) => member.hp), [0, 6]);
+  });
+
+  test('全滅時は入口に戻して全回復し、個人ごとの成長を保持する', () {
+    final defeated = battle(
+      party: [member(experience: 30, hp: 1), member(experience: 10, hp: 0)],
+    ).attack();
+
+    expect(defeated.outcome, CombatOutcome.defeat);
+    expect(defeated.partyAfter.map((member) => member.hp), [0, 0]);
+    expect(defeated.enemyHpAfter, 7);
+    expect(defeated.state.player, PlayerState.initial);
+    expect(defeated.state.party.map((member) => member.hp), [14, 12]);
     expect(
-      () => GameState.inBattle(
-        player: PlayerState.initial,
-        playerHp: 3,
-        enemyHp: 12,
-      ),
-      throwsArgumentError,
+      defeated.state.party.map((member) => member.progression.experience),
+      [30, 10],
     );
-    for (final hp in [0, 11]) {
-      expect(
-        () => GameState.inBattle(player: player, playerHp: hp, enemyHp: 12),
-        throwsArgumentError,
-      );
-    }
-    for (final hp in [0, 13]) {
-      expect(
-        () => GameState.inBattle(player: player, playerHp: 3, enemyHp: hp),
-        throwsArgumentError,
-      );
-    }
+    expect(defeated.state.inBattle, isFalse);
+    expect(defeated.state.enemyDefeated, isFalse);
+
+    final again = defeated.state.moveForward().turnRight().moveForward();
+    expect(again.enemyHp, 12);
+    expect(again.party.map((member) => member.progression.experience), [
+      30,
+      10,
+    ]);
   });
 
-  test('累積経験値の閾値に従いレベルと最大HPが増える', () {
+  test('累積経験値の閾値に従い各人のレベルと最大HPが増える', () {
     for (final (exp, level, maxHp) in [
       (0, 1, 10),
       (9, 1, 10),
@@ -180,84 +189,77 @@ void main() {
       expect(progression.experience, exp);
       expect(progression.level, level);
       expect(progression.maxHp, maxHp);
+      expect(member(experience: exp).maxHp, maxHp);
     }
     expect(() => PlayerProgression.fromExperience(-1), throwsArgumentError);
   });
 
-  test('複数回の勝利と帰還・再出発で成長を保持し新規状態は初期値', () {
+  test('勝利・帰還・再出発を繰り返して両人の成長を保持する', () {
     var state = GameState.initial;
     for (var victoryCount = 1; victoryCount <= 6; victoryCount++) {
       state = state.moveForward().turnRight().moveForward();
       expect(state.inBattle, isTrue);
-      state = state.attack().state;
-      state = state.attack().state;
-      final hpBeforeVictory = state.playerHp;
-      final victory = state.attack();
-      state = victory.state;
-      expect(victory.experienceGained, 10);
-      expect(victory.leveledUp, [1, 3, 6].contains(victoryCount));
-      expect(state.progression.experience, victoryCount * 10);
-      expect(state.playerHp, hpBeforeVictory);
-      expect(state.attack, throwsStateError);
+      while (state.inBattle) {
+        state = state.attack().state;
+      }
+      expect(state.party.map((member) => member.progression.experience), [
+        victoryCount * 10,
+        victoryCount * 10,
+      ]);
 
       state = state.turnLeft().moveForward().moveForward().turnRight();
       state = state.moveForward().moveForward();
       expect(state.hasReturned, isTrue);
-      expect(state.playerHp, hpBeforeVictory);
-      final progress = state.progression;
+
+      final progressions = state.party
+          .map((member) => member.progression)
+          .toList();
       state = state.restart();
-      expect(state.progression, same(progress));
-      expect(state.playerHp, progress.maxHp);
+      expect(state.party.map((member) => member.progression), progressions);
+      expect(
+        state.party.map((member) => member.hp),
+        state.party.map((member) => member.maxHp),
+      );
       expect(state.enemyDefeated, isFalse);
     }
-    expect(state.progression.level, 4);
-    expect(state.maxPlayerHp, 16);
-    expect(GameState.initial.progression.level, 1);
-    expect(GameState.initial.progression.experience, 0);
-    expect(GameState.initial.playerHp, 10);
-    expect(state.restart, throwsStateError);
+    expect(state.party.map((member) => member.progression.level), [4, 4]);
+    expect(state.party.map((member) => member.maxHp), [16, 16]);
+    expect(GameState.initial.party.map((member) => member.progression.level), [
+      1,
+      1,
+    ]);
+    expect(GameState.initial.party.map((member) => member.hp), [10, 10]);
   });
 
-  test('成長後の敗北では経験値を保ち最大HPまで回復して敵を復活させる', () {
-    final progression = PlayerProgression.fromExperience(30);
-    final battle = GameState.inBattle(
-      player: const PlayerState(
-        position: GridPosition(2, 2),
-        facing: Direction.south,
-      ),
-      playerHp: 3,
-      enemyHp: 12,
-      progression: progression,
+  test('戦闘状態には敵の位置・有効なHP・生存者が必要', () {
+    const player = PlayerState(
+      position: GridPosition(2, 2),
+      facing: Direction.south,
     );
-    final defeat = battle.attack();
-    expect(defeat.outcome, CombatOutcome.defeat);
-    expect(defeat.experienceGained, 0);
-    expect(defeat.leveledUp, isFalse);
-    expect(defeat.state.progression, same(progression));
-    expect(defeat.state.playerHp, 14);
-    expect(defeat.state.player, PlayerState.initial);
-    expect(defeat.state.enemyDefeated, isFalse);
-    final again = defeat.state.moveForward().turnRight().moveForward();
-    expect(again.enemyHp, 12);
-    expect(again.progression.experience, 30);
-
     expect(
-      () => GameState.inBattle(
-        player: battle.player,
-        playerHp: 15,
-        enemyHp: 12,
-        progression: progression,
-      ),
+      () => GameState.inBattle(player: PlayerState.initial, enemyHp: 12),
       throwsArgumentError,
     );
+    for (final hp in [-1, 11]) {
+      expect(
+        () => battle(
+          party: [
+            member(hp: hp),
+            member(),
+          ],
+        ),
+        throwsArgumentError,
+      );
+    }
+    for (final hp in [0, 13]) {
+      expect(
+        () => GameState.inBattle(player: player, enemyHp: hp),
+        throwsArgumentError,
+      );
+    }
     expect(
-      GameState.inBattle(
-        player: battle.player,
-        playerHp: 14,
-        enemyHp: 12,
-        progression: progression,
-      ).playerHp,
-      14,
+      () => battle(party: [member(hp: 0), member(hp: 0)]),
+      throwsArgumentError,
     );
   });
 }

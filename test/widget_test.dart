@@ -15,6 +15,7 @@ void main() {
     expect(view.player, same(PlayerState.initial));
     expect(find.text('Lv: 1    EXP: 0'), findsOneWidget);
     expect(find.text('HP: 10 / 10'), findsOneWidget);
+    expect(find.text('仲間 Lv: 1    EXP: 0    HP: 10 / 10'), findsOneWidget);
     expect(find.text('0'), findsNothing);
     expect(find.byType(FloatingActionButton), findsNothing);
     expect(tester.takeException(), isNull);
@@ -166,11 +167,11 @@ void main() {
         await tester.tap(find.text('前進'));
       }
       await tester.pump();
-
       expect(find.text('敵が現れた！'), findsOneWidget);
       expect(find.bySemanticsLabel('敵のワイヤーフレーム'), findsOneWidget);
       semantics.dispose();
       expect(find.text('HP: 10 / 10    敵 HP: 12 / 12'), findsOneWidget);
+      expect(find.text('仲間 Lv: 1    EXP: 0    HP: 10 / 10'), findsOneWidget);
       expect(find.text('前進'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
@@ -184,9 +185,10 @@ void main() {
         await tester.tap(find.text('攻撃'));
       }
       await tester.pump();
-      expect(find.text('HP: 6 / 10    敵 HP: 7 / 12'), findsOneWidget);
-      expect(find.textContaining('あなたの攻撃: 5 ダメージ'), findsOneWidget);
-      expect(find.textContaining('敵の反撃: 4 ダメージ'), findsOneWidget);
+      expect(find.text('HP: 6 / 10    敵 HP: 2 / 12'), findsOneWidget);
+      expect(find.textContaining('1人目の攻撃: 5 ダメージ'), findsOneWidget);
+      expect(find.textContaining('2人目の攻撃: 5 ダメージ'), findsOneWidget);
+      expect(find.textContaining('1人目への敵の反撃: 4 ダメージ'), findsOneWidget);
 
       // Switch input methods after the first attack.
       if (keyboard) {
@@ -195,14 +197,10 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       }
       await tester.pump();
-      expect(find.text('HP: 2 / 10    敵 HP: 2 / 12'), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
 
       expect(find.textContaining('勝利！'), findsOneWidget);
-      expect(find.textContaining('戦闘終了時 HP: 2 / 12'), findsOneWidget);
-      expect(find.textContaining('EXP 10 獲得！'), findsOneWidget);
-      expect(find.textContaining('レベルアップ！ Lv 2'), findsOneWidget);
+      expect(find.textContaining('1人目 HP: 6 / 12'), findsOneWidget);
+      expect(find.textContaining('EXP +10 Lv 2へ成長'), findsOneWidget);
       expect(find.text('Lv: 2    EXP: 10'), findsOneWidget);
       expect(find.textContaining('敵の反撃'), findsNothing);
       expect(find.text('攻撃'), findsNothing);
@@ -219,7 +217,8 @@ void main() {
         await tester.tap(find.text('確認'));
       }
       await tester.pump();
-      expect(find.text('HP: 2 / 12'), findsOneWidget);
+      expect(find.text('HP: 6 / 12'), findsOneWidget);
+      expect(find.text('仲間 Lv: 2    EXP: 10    HP: 10 / 12'), findsOneWidget);
       expect(find.text('前進'), findsOneWidget);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
@@ -229,7 +228,7 @@ void main() {
       await tester.pump();
       expect(_player(tester).position, const GridPosition(2, 2));
       expect(find.text('攻撃'), findsNothing);
-      expect(find.text('HP: 2 / 12'), findsOneWidget);
+      expect(find.text('HP: 6 / 12'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -253,7 +252,7 @@ void main() {
       await press(LogicalKeyboardKey.keyW, '前進');
       expect(find.text('敵が現れた！'), findsOneWidget);
 
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 2; i++) {
         await press(LogicalKeyboardKey.space, '攻撃');
       }
       expect(find.textContaining('勝利！'), findsOneWidget);
@@ -268,8 +267,9 @@ void main() {
 
       expect(find.text('帰ってきた！\n再出発時にHPが全回復します。'), findsOneWidget);
       expect(find.byType(DungeonView), findsNothing);
-      expect(find.text('HP: 2 / 12'), findsOneWidget);
+      expect(find.text('HP: 6 / 12'), findsOneWidget);
       expect(find.text('Lv: 2    EXP: 10'), findsOneWidget);
+      expect(find.text('仲間 Lv: 2    EXP: 10    HP: 10 / 12'), findsOneWidget);
       expect(find.text('前進'), findsNothing);
       expect(find.text('攻撃'), findsNothing);
 
@@ -285,6 +285,7 @@ void main() {
       expect(find.text('帰ってきた！\n再出発時にHPが全回復します。'), findsNothing);
       expect(find.byType(DungeonView), findsOneWidget);
       expect(find.text('HP: 12 / 12'), findsOneWidget);
+      expect(find.text('仲間 Lv: 2    EXP: 10    HP: 12 / 12'), findsOneWidget);
       expect(find.text('Lv: 2    EXP: 10'), findsOneWidget);
       expect(_player(tester).position, DungeonMap.startPosition);
       expect(_player(tester).facing, Direction.east);
@@ -363,8 +364,11 @@ void main() {
         position: GridPosition(2, 2),
         facing: Direction.west,
       ),
-      playerHp: 3,
       enemyHp: 12,
+      party: const [
+        PartyMemberState(progression: PlayerProgression.initial, hp: 3),
+        PartyMemberState(progression: PlayerProgression.initial, hp: 0),
+      ],
     );
     await tester.pumpWidget(
       MaterialApp(home: ExplorationScreen(initialGameState: battle)),
@@ -373,9 +377,9 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('敗北…'), findsOneWidget);
-    expect(find.textContaining('戦闘終了時 HP: 0 / 10'), findsOneWidget);
+    expect(find.textContaining('1人目 HP: 0 / 10'), findsOneWidget);
     expect(find.textContaining('敵 HP: 7 / 12'), findsWidgets);
-    expect(find.textContaining('敵の反撃: 3 ダメージ'), findsOneWidget);
+    expect(find.textContaining('1人目への敵の反撃: 3 ダメージ'), findsOneWidget);
     expect(find.textContaining('入口に戻り、HPが全回復し、敵が復活した。'), findsOneWidget);
     expect(_player(tester).position, DungeonMap.startPosition);
     expect(_player(tester).facing, Direction.east);
@@ -401,22 +405,32 @@ void main() {
         position: GridPosition(2, 2),
         facing: Direction.south,
       ),
-      playerHp: 3,
       enemyHp: 12,
-      progression: PlayerProgression.fromExperience(30),
+      party: [
+        PartyMemberState(
+          progression: PlayerProgression.fromExperience(30),
+          hp: 3,
+        ),
+        PartyMemberState(
+          progression: PlayerProgression.fromExperience(10),
+          hp: 0,
+        ),
+      ],
     );
     await tester.pumpWidget(
       MaterialApp(home: ExplorationScreen(initialGameState: battle)),
     );
     expect(find.text('Lv: 3    EXP: 30'), findsOneWidget);
+    expect(find.text('仲間 Lv: 2    EXP: 10    HP: 0 / 12'), findsOneWidget);
     await tester.tap(find.text('攻撃'));
     await tester.pump();
-    expect(find.textContaining('戦闘終了時 HP: 0 / 14'), findsOneWidget);
-    expect(find.textContaining('EXP 10 獲得！'), findsNothing);
+    expect(find.textContaining('1人目 HP: 0 / 14'), findsOneWidget);
+    expect(find.textContaining('EXP +10'), findsNothing);
     await tester.tap(find.text('確認'));
     await tester.pump();
     expect(find.text('Lv: 3    EXP: 30'), findsOneWidget);
     expect(find.text('HP: 14 / 14'), findsOneWidget);
+    expect(find.text('仲間 Lv: 2    EXP: 10    HP: 12 / 12'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(const MyApp());
@@ -430,9 +444,17 @@ void main() {
         position: GridPosition(2, 2),
         facing: Direction.south,
       ),
-      playerHp: 12,
       enemyHp: 2,
-      progression: PlayerProgression.fromExperience(10),
+      party: [
+        PartyMemberState(
+          progression: PlayerProgression.fromExperience(10),
+          hp: 12,
+        ),
+        PartyMemberState(
+          progression: PlayerProgression.fromExperience(10),
+          hp: 12,
+        ),
+      ],
     );
     await tester.pumpWidget(
       MaterialApp(home: ExplorationScreen(initialGameState: battle)),
@@ -440,7 +462,8 @@ void main() {
     await tester.tap(find.text('攻撃'));
     await tester.pump();
     expect(find.text('Lv: 2    EXP: 20'), findsOneWidget);
-    expect(find.textContaining('EXP 10 獲得！'), findsOneWidget);
+    expect(find.text('仲間 Lv: 2    EXP: 20    HP: 12 / 12'), findsOneWidget);
+    expect(find.textContaining('EXP +10'), findsOneWidget);
     expect(find.textContaining('レベルアップ！'), findsNothing);
   });
 
@@ -459,23 +482,24 @@ void main() {
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
     await tester.pump();
-    expect(find.text('HP: 6 / 10    敵 HP: 7 / 12'), findsOneWidget);
+    expect(find.text('HP: 6 / 10    敵 HP: 2 / 12'), findsOneWidget);
 
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('攻撃')),
     );
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('HP: 6 / 10    敵 HP: 7 / 12'), findsOneWidget);
+    expect(find.text('HP: 6 / 10    敵 HP: 2 / 12'), findsOneWidget);
     await gesture.up();
     await tester.pump();
-    expect(find.text('HP: 2 / 10    敵 HP: 2 / 12'), findsOneWidget);
+    expect(find.textContaining('勝利！'), findsOneWidget);
+    expect(find.text('HP: 6 / 12    敵 HP: 0 / 12'), findsOneWidget);
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
     await tester.pump();
-    expect(find.text('確認'), findsOneWidget);
-    expect(find.textContaining('勝利！'), findsOneWidget);
+    expect(find.text('確認'), findsNothing);
+    expect(find.text('前進'), findsOneWidget);
   });
 
   for (final size in [
@@ -522,7 +546,7 @@ void main() {
         if (label == '攻撃') {
           expect(find.bySemanticsLabel('敵のワイヤーフレーム'), findsOneWidget);
           semantics.dispose();
-          for (var i = 0; i < 3; i++) {
+          for (var i = 0; i < 2; i++) {
             await tester.tap(find.text('攻撃'));
             await tester.pump();
           }
@@ -530,7 +554,8 @@ void main() {
           final resultRect = tester.getRect(find.textContaining('勝利！'));
           for (final status in [
             'Lv: 2    EXP: 10',
-            'HP: 2 / 12    敵 HP: 0 / 12',
+            'HP: 6 / 12    敵 HP: 0 / 12',
+            '仲間 Lv: 2    EXP: 10    HP: 10 / 12',
           ]) {
             expect(
               tester.getRect(find.text(status)).overlaps(resultRect),
@@ -553,8 +578,11 @@ void main() {
           position: GridPosition(2, 2),
           facing: Direction.south,
         ),
-        playerHp: 3,
         enemyHp: 12,
+        party: const [
+          PartyMemberState(progression: PlayerProgression.initial, hp: 3),
+          PartyMemberState(progression: PlayerProgression.initial, hp: 0),
+        ],
       );
       await tester.pumpWidget(
         MaterialApp(home: ExplorationScreen(initialGameState: battle)),

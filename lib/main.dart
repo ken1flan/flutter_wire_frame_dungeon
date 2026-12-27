@@ -24,12 +24,9 @@ class MyApp extends StatelessWidget {
 enum _ExplorationAction { forward, turnLeft, turnRight }
 
 class ExplorationScreen extends StatefulWidget {
-  const ExplorationScreen({
-    super.key,
-    this.initialGameState = GameState.initial,
-  });
+  const ExplorationScreen({super.key, this.initialGameState});
 
-  final GameState initialGameState;
+  final GameState? initialGameState;
 
   @override
   State<ExplorationScreen> createState() => _ExplorationScreenState();
@@ -44,7 +41,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   @override
   void initState() {
     super.initState();
-    _game = widget.initialGameState;
+    _game = widget.initialGameState ?? GameState.initial;
     if (_game.inBattle) _battleMessage = '敵が現れた！';
   }
 
@@ -63,13 +60,15 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   void _attack() {
     if (!_game.inBattle || _result != null) return;
     setState(() {
-      final previous = _game;
-      final result = previous.attack();
-      final playerDamage = previous.enemyHp! - result.enemyHpAfter;
-      final enemyDamage = previous.playerHp - result.playerHpAfter;
-      _battleMessage =
-          'あなたの攻撃: $playerDamage ダメージ'
-          '${enemyDamage > 0 ? '\n敵の反撃: $enemyDamage ダメージ' : ''}';
+      final result = _game.attack();
+      final messages = <String>[
+        for (var index = 0; index < result.attackDamageByMember.length; index++)
+          if (result.attackDamageByMember[index] > 0)
+            '${index + 1}人目の攻撃: ${result.attackDamageByMember[index]} ダメージ',
+        if (result.counterTargetIndex case final targetIndex?)
+          '${targetIndex + 1}人目への敵の反撃: ${result.counterDamage} ダメージ',
+      ];
+      _battleMessage = messages.join('\n');
       _game = result.state;
       if (result.outcome != CombatOutcome.ongoing) _result = result;
     });
@@ -127,7 +126,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   Widget build(BuildContext context) {
     final result = _result;
     final enemyHp = result?.enemyHpAfter ?? _game.enemyHp;
-    final playerHp = result?.playerHpAfter ?? _game.playerHp;
+    final displayedParty = result?.partyAfter ?? _game.party;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -164,15 +163,24 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                         child: Padding(
                           padding: const EdgeInsets.all(8),
                           child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Lv: ${_game.progression.level}    EXP: ${_game.progression.experience}',
+                                'Lv: ${displayedParty[0].progression.level}'
+                                '    EXP: ${displayedParty[0].progression.experience}',
                                 style: const TextStyle(color: Colors.white),
                                 textAlign: TextAlign.center,
                               ),
                               Text(
-                                'HP: $playerHp / ${_game.maxPlayerHp}'
+                                'HP: ${displayedParty[0].hp} / ${displayedParty[0].maxHp}'
                                 '${enemyHp != null ? '    敵 HP: $enemyHp / ${GameState.maxEnemyHp}' : ''}',
+                                style: const TextStyle(color: Colors.white),
+                                textAlign: TextAlign.center,
+                              ),
+                              Text(
+                                '仲間 Lv: ${displayedParty[1].progression.level}'
+                                '    EXP: ${displayedParty[1].progression.experience}'
+                                '    HP: ${displayedParty[1].hp} / ${displayedParty[1].maxHp}',
                                 style: const TextStyle(color: Colors.white),
                                 textAlign: TextAlign.center,
                               ),
@@ -189,17 +197,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                         child: _messageBox(_battleMessage!),
                       ),
                     if (result != null)
-                      Center(
-                        child: _messageBox(
-                          '${result.outcome == CombatOutcome.victory ? '勝利！' : '敗北…'}\n'
-                          '戦闘終了時 HP: ${result.playerHpAfter} / ${_game.maxPlayerHp}'
-                          '  敵 HP: ${result.enemyHpAfter} / ${GameState.maxEnemyHp}\n'
-                          '$_battleMessage'
-                          '${result.experienceGained > 0 ? '\nEXP ${result.experienceGained} 獲得！' : ''}'
-                          '${result.leveledUp ? '\nレベルアップ！ Lv ${_game.progression.level}' : ''}'
-                          '${result.outcome == CombatOutcome.defeat ? '\n入口に戻り、HPが全回復し、敵が復活した。' : ''}',
-                        ),
-                      ),
+                      Center(child: _messageBox(_resultMessage(result))),
                     if (_game.hasReturned)
                       Center(child: _messageBox('帰ってきた！\n再出発時にHPが全回復します。')),
                   ],
@@ -256,6 +254,22 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     height: 64,
     child: ElevatedButton(onPressed: onPressed, child: Text(label)),
   );
+
+  String _resultMessage(AttackResult result) {
+    final lines = <String>[
+      result.outcome == CombatOutcome.victory ? '勝利！' : '敗北…',
+      for (var index = 0; index < result.partyAfter.length; index++)
+        '${index + 1}人目 HP: ${result.partyAfter[index].hp} / ${result.partyAfter[index].maxHp}'
+            '${result.experienceGainedByMember[index] > 0 ? ' EXP +${result.experienceGainedByMember[index]}' : ''}'
+            '${result.leveledUpByMember[index] ? ' Lv ${result.partyAfter[index].progression.level}へ成長' : ''}',
+      '敵 HP: ${result.enemyHpAfter} / ${GameState.maxEnemyHp}',
+      if (result.outcome == CombatOutcome.defeat) ...[
+        _battleMessage!,
+        '入口に戻り、HPが全回復し、敵が復活した。',
+      ],
+    ];
+    return lines.join('\n');
+  }
 
   Widget _messageBox(String message) => ColoredBox(
     color: Colors.black,
