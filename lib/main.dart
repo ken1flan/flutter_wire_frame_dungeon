@@ -141,7 +141,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    DungeonView(map: _map, player: _game.player),
+                    if (!_game.hasReturned)
+                      DungeonView(map: _map, player: _game.player),
                     if (_game.inBattle)
                       Center(
                         child: Semantics(
@@ -200,7 +201,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                         ),
                       ),
                     if (_game.hasReturned)
-                      Center(child: _messageBox('帰還完了！\n再出発できます。')),
+                      Center(child: _messageBox('帰ってきた！\n再出発時にHPが全回復します。')),
                   ],
                 ),
               ),
