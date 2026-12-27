@@ -266,9 +266,8 @@ void main() {
       await press(LogicalKeyboardKey.keyW, '前進');
       await press(LogicalKeyboardKey.keyW, '前進');
 
-      expect(find.text('帰還完了！\n再出発できます。'), findsOneWidget);
-      expect(_player(tester).position, DungeonMap.startPosition);
-      expect(_player(tester).facing, Direction.east);
+      expect(find.text('帰ってきた！\n再出発時にHPが全回復します。'), findsOneWidget);
+      expect(find.byType(DungeonView), findsNothing);
       expect(find.text('HP: 2 / 12'), findsOneWidget);
       expect(find.text('Lv: 2    EXP: 10'), findsOneWidget);
       expect(find.text('前進'), findsNothing);
@@ -283,7 +282,8 @@ void main() {
       }
       await tester.pump();
 
-      expect(find.text('帰還完了！\n再出発できます。'), findsNothing);
+      expect(find.text('帰ってきた！\n再出発時にHPが全回復します。'), findsNothing);
+      expect(find.byType(DungeonView), findsOneWidget);
       expect(find.text('HP: 12 / 12'), findsOneWidget);
       expect(find.text('Lv: 2    EXP: 10'), findsOneWidget);
       expect(_player(tester).position, DungeonMap.startPosition);
@@ -304,7 +304,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
 
-    expect(find.text('帰還完了！\n再出発できます。'), findsNothing);
+    expect(find.text('帰ってきた！\n再出発時にHPが全回復します。'), findsNothing);
     expect(find.text('HP: 10 / 10'), findsOneWidget);
     expect(_player(tester).position, DungeonMap.startPosition);
     expect(tester.takeException(), isNull);
@@ -316,7 +316,7 @@ void main() {
     const Size(844, 390),
     const Size(1280, 720),
   ]) {
-    testWidgets('$size で帰還完了と再出発ボタンを表示する', (tester) async {
+    testWidgets('$size で拠点画面と再出発ボタンを表示する', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
       final hasInsets = size == const Size(390, 844);
@@ -329,15 +329,22 @@ void main() {
       await tester.pumpWidget(const MyApp());
       await _reachExitWithoutCombat(tester);
 
-      final viewRect = tester.getRect(find.byType(DungeonView));
-      final returnMessage = tester.getRect(find.text('帰還完了！\n再出発できます。'));
+      expect(find.byType(DungeonView), findsNothing);
+      final returnMessage = tester.getRect(
+        find.text('帰ってきた！\n再出発時にHPが全回復します。'),
+      );
+      final statusRect = tester.getRect(find.text('Lv: 1    EXP: 0'));
       final button = find.ancestor(
         of: find.text('再出発'),
         matching: find.byType(ElevatedButton),
       );
       final buttonRect = tester.getRect(button);
-      expect(returnMessage.top, greaterThanOrEqualTo(viewRect.top));
-      expect(returnMessage.bottom, lessThanOrEqualTo(viewRect.bottom));
+      expect(returnMessage.top, greaterThanOrEqualTo(hasInsets ? 24 : 0));
+      expect(
+        returnMessage.bottom,
+        lessThanOrEqualTo(size.height - (hasInsets ? 24 : 0)),
+      );
+      expect(returnMessage.overlaps(statusRect), isFalse);
       expect(buttonRect.width, greaterThanOrEqualTo(48));
       expect(buttonRect.height, greaterThanOrEqualTo(48));
       expect(buttonRect.left, greaterThanOrEqualTo(0));
