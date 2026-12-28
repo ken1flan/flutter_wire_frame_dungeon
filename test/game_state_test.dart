@@ -6,6 +6,11 @@ void main() {
   GameState encounter() =>
       GameState.initial.moveForward().turnRight().moveForward();
 
+  AttackResult attack(GameState state) => state.executeTurn([
+    for (final member in state.party)
+      if (member.isAlive) CombatAction.attack else null,
+  ]);
+
   PartyMemberState member({int experience = 0, int? hp}) {
     final progression = PlayerProgression.fromExperience(experience);
     return PartyMemberState(
@@ -47,7 +52,7 @@ void main() {
     expect(beforeWall.inBattle, isFalse);
     expect(beforeWall.moveForward(), same(beforeWall));
     expect(beforeWall.inBattle, isFalse);
-    expect(beforeWall.attack, throwsStateError);
+    expect(() => attack(beforeWall), throwsStateError);
   });
 
   test('敵を倒さなくても出口へ到達し、帰還・再出発で各人を回復する', () {
@@ -78,7 +83,7 @@ void main() {
   });
 
   test('生存者全員が固定順で攻撃し、敵の反撃は1回だけ', () {
-    final firstTurn = encounter().attack();
+    final firstTurn = attack(encounter());
 
     expect(firstTurn.outcome, CombatOutcome.ongoing);
     expect(firstTurn.attackDamageByMember, [5, 5]);
@@ -88,7 +93,7 @@ void main() {
     expect(firstTurn.partyAfter.map((member) => member.hp), [6, 10]);
     expect(firstTurn.state.enemyHp, 2);
 
-    final victory = firstTurn.state.attack();
+    final victory = attack(firstTurn.state);
     expect(victory.outcome, CombatOutcome.victory);
     expect(victory.attackDamageByMember, [2, 0]);
     expect(victory.enemyHpAfter, 0);
@@ -107,7 +112,7 @@ void main() {
     expect(victory.state.party.map((member) => member.maxHp), [12, 12]);
     expect(victory.state.enemyDefeated, isTrue);
     expect(victory.state.enemyHp, isNull);
-    expect(victory.state.attack, throwsStateError);
+    expect(() => attack(victory.state), throwsStateError);
 
     final revisit = victory.state
         .moveForward()
@@ -120,14 +125,14 @@ void main() {
   });
 
   test('個人KO後は生存者が戦い、勝利経験値は生存者だけに付与する', () {
-    final firstTurn = battle(party: [member(hp: 3), member()]).attack();
+    final firstTurn = attack(battle(party: [member(hp: 3), member()]));
 
     expect(firstTurn.outcome, CombatOutcome.ongoing);
     expect(firstTurn.attackDamageByMember, [5, 5]);
     expect(firstTurn.partyAfter.map((member) => member.hp), [0, 10]);
     expect(firstTurn.counterTargetIndex, 0);
 
-    final victory = firstTurn.state.attack();
+    final victory = attack(firstTurn.state);
     expect(victory.outcome, CombatOutcome.victory);
     expect(victory.attackDamageByMember, [0, 2]);
     expect(victory.partyAfter.map((member) => member.hp), [0, 10]);
@@ -139,7 +144,7 @@ void main() {
   });
 
   test('先頭がKO済みなら次の生存者が攻撃と反撃を受ける', () {
-    final turn = battle(party: [member(hp: 0), member()]).attack();
+    final turn = attack(battle(party: [member(hp: 0), member()]));
 
     expect(turn.outcome, CombatOutcome.ongoing);
     expect(turn.attackDamageByMember, [0, 5]);
@@ -148,9 +153,11 @@ void main() {
   });
 
   test('全滅時は入口に戻して全回復し、個人ごとの成長を保持する', () {
-    final defeated = battle(
-      party: [member(experience: 30, hp: 1), member(experience: 10, hp: 0)],
-    ).attack();
+    final defeated = attack(
+      battle(
+        party: [member(experience: 30, hp: 1), member(experience: 10, hp: 0)],
+      ),
+    );
 
     expect(defeated.outcome, CombatOutcome.defeat);
     expect(defeated.partyAfter.map((member) => member.hp), [0, 0]);
@@ -200,7 +207,7 @@ void main() {
       state = state.moveForward().turnRight().moveForward();
       expect(state.inBattle, isTrue);
       while (state.inBattle) {
-        state = state.attack().state;
+        state = attack(state).state;
       }
       expect(state.party.map((member) => member.progression.experience), [
         victoryCount * 10,
@@ -259,6 +266,50 @@ void main() {
     }
     expect(
       () => battle(party: [member(hp: 0), member(hp: 0)]),
+      throwsArgumentError,
+    );
+  });
+
+  test('攻撃と待機は個別に実行され、全員待機でも敵が反撃する', () {
+    final mixed = encounter().executeTurn([
+      CombatAction.wait,
+      CombatAction.attack,
+    ]);
+    expect(mixed.actionsPerformed, [CombatAction.wait, CombatAction.attack]);
+    expect(mixed.attackDamageByMember, [0, 5]);
+    expect(mixed.enemyHpAfter, 7);
+    expect(mixed.partyAfter.map((member) => member.hp), [6, 10]);
+
+    final waiting = mixed.state.executeTurn([
+      CombatAction.wait,
+      CombatAction.wait,
+    ]);
+    expect(waiting.actionsPerformed, [CombatAction.wait, CombatAction.wait]);
+    expect(waiting.enemyHpAfter, 7);
+    expect(waiting.partyAfter.map((member) => member.hp), [2, 10]);
+    expect(waiting.counterTargetIndex, 0);
+  });
+
+  test('敵を倒したら残りの待機も実行されず、戦闘不能者には行動が不要', () {
+    final victory = battle(enemyHp: 5)
+        .executeTurn([CombatAction.attack, CombatAction.wait]);
+    expect(victory.outcome, CombatOutcome.victory);
+    expect(victory.actionsPerformed, [CombatAction.attack, null]);
+    expect(victory.counterTargetIndex, isNull);
+
+    final turn = battle(party: [member(hp: 0), member()])
+        .executeTurn([null, CombatAction.wait]);
+    expect(turn.actionsPerformed, [null, CombatAction.wait]);
+    expect(turn.counterTargetIndex, 1);
+    expect(turn.partyAfter.map((member) => member.hp), [0, 6]);
+  });
+
+  test('各生存者に行動が必要で、戦闘不能者には指定できない', () {
+    final state = battle(party: [member(hp: 0), member()]);
+    expect(() => state.executeTurn([]), throwsArgumentError);
+    expect(() => state.executeTurn([null, null]), throwsArgumentError);
+    expect(
+      () => state.executeTurn([CombatAction.wait, CombatAction.attack]),
       throwsArgumentError,
     );
   });

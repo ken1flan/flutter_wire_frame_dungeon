@@ -2,6 +2,8 @@ import 'exploration.dart';
 
 enum CombatOutcome { ongoing, victory, defeat }
 
+enum CombatAction { attack, wait }
+
 final class PlayerProgression {
   const PlayerProgression._(this.experience, this.level);
 
@@ -52,6 +54,7 @@ final class AttackResult {
     required this.state,
     required this.outcome,
     required List<PartyMemberState> partyAfter,
+    required List<CombatAction?> actionsPerformed,
     required List<int> attackDamageByMember,
     required List<int> experienceGainedByMember,
     required List<bool> leveledUpByMember,
@@ -59,6 +62,7 @@ final class AttackResult {
     required this.counterTargetIndex,
     required this.counterDamage,
   }) : partyAfter = List.unmodifiable(partyAfter),
+       actionsPerformed = List.unmodifiable(actionsPerformed),
        attackDamageByMember = List.unmodifiable(attackDamageByMember),
        experienceGainedByMember = List.unmodifiable(experienceGainedByMember),
        leveledUpByMember = List.unmodifiable(leveledUpByMember);
@@ -68,6 +72,7 @@ final class AttackResult {
 
   /// Party status at the end of the battle turn, before a defeat reset.
   final List<PartyMemberState> partyAfter;
+  final List<CombatAction?> actionsPerformed;
   final List<int> attackDamageByMember;
   final List<int> experienceGainedByMember;
   final List<bool> leveledUpByMember;
@@ -196,19 +201,33 @@ final class GameState {
     return _withPlayer(player.turnRight());
   }
 
-  AttackResult attack() {
+  AttackResult executeTurn(List<CombatAction?> actions) {
     final currentEnemyHp = enemyHp;
     if (currentEnemyHp == null) {
-      throw StateError('Cannot attack outside battle.');
+      throw StateError('Cannot execute a turn outside battle.');
+    }
+    if (actions.length != party.length ||
+        List.generate(
+          party.length,
+          (index) => index,
+        ).any((index) => party[index].isAlive != (actions[index] != null))) {
+      throw ArgumentError.value(
+        actions,
+        'actions',
+        'Each living member must have an action and each KO member must not.',
+      );
     }
 
     var remainingEnemyHp = currentEnemyHp;
     final remainingParty = List<PartyMemberState>.of(party);
     final attackDamageByMember = List<int>.filled(party.length, 0);
+    final actionsPerformed = List<CombatAction?>.filled(party.length, null);
 
     for (var index = 0; index < party.length; index++) {
-      final member = remainingParty[index];
-      if (!member.isAlive) continue;
+      final action = actions[index];
+      if (action == null) continue;
+      actionsPerformed[index] = action;
+      if (action == CombatAction.wait) continue;
 
       final damage = remainingEnemyHp < playerDamage
           ? remainingEnemyHp
@@ -279,6 +298,7 @@ final class GameState {
       state: nextState,
       outcome: outcome,
       partyAfter: remainingParty,
+      actionsPerformed: actionsPerformed,
       attackDamageByMember: attackDamageByMember,
       experienceGainedByMember: experienceGainedByMember,
       leveledUpByMember: leveledUpByMember,
