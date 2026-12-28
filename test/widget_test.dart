@@ -181,7 +181,10 @@ void main() {
 
       if (keyboard) {
         await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
       } else {
+        await tester.tap(find.text('攻撃'));
+        await tester.pump();
         await tester.tap(find.text('攻撃'));
       }
       await tester.pump();
@@ -193,7 +196,10 @@ void main() {
       // Switch input methods after the first attack.
       if (keyboard) {
         await tester.tap(find.text('攻撃'));
+        await tester.pump();
+        await tester.tap(find.text('攻撃'));
       } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       }
       await tester.pump();
@@ -252,7 +258,7 @@ void main() {
       await press(LogicalKeyboardKey.keyW, '前進');
       expect(find.text('敵が現れた！'), findsOneWidget);
 
-      for (var i = 0; i < 2; i++) {
+      for (var i = 0; i < 4; i++) {
         await press(LogicalKeyboardKey.space, '攻撃');
       }
       expect(find.textContaining('勝利！'), findsOneWidget);
@@ -461,10 +467,128 @@ void main() {
     );
     await tester.tap(find.text('攻撃'));
     await tester.pump();
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
     expect(find.text('Lv: 2    EXP: 20'), findsOneWidget);
     expect(find.text('仲間 Lv: 2    EXP: 20    HP: 12 / 12'), findsOneWidget);
     expect(find.textContaining('EXP +10'), findsOneWidget);
     expect(find.textContaining('レベルアップ！'), findsNothing);
+  });
+
+  testWidgets('タッチで個別選択を戻して変更し、待機と攻撃を実行する', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.pump();
+
+    expect(find.textContaining('1人目の行動を選択'), findsOneWidget);
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
+    expect(find.textContaining('1人目: 攻撃'), findsOneWidget);
+    expect(find.textContaining('2人目の行動を選択'), findsOneWidget);
+    expect(find.text('HP: 10 / 10    敵 HP: 12 / 12'), findsOneWidget);
+
+    await tester.tap(find.text('戻る'));
+    await tester.pump();
+    expect(find.textContaining('1人目の行動を選択'), findsOneWidget);
+    await tester.tap(find.text('待機'));
+    await tester.pump();
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
+
+    expect(find.text('HP: 6 / 10    敵 HP: 7 / 12'), findsOneWidget);
+    expect(find.textContaining('1人目は待機した。'), findsOneWidget);
+    expect(find.textContaining('2人目の攻撃: 5 ダメージ'), findsOneWidget);
+    expect(find.textContaining('1人目の行動を選択'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('数字キーと Backspace で選択し、全員待機でも反撃される', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await tester.pump();
+    expect(find.textContaining('1人目: 待機'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await tester.pump();
+
+    expect(find.text('HP: 6 / 10    敵 HP: 12 / 12'), findsOneWidget);
+    expect(find.textContaining('1人目は待機した。'), findsOneWidget);
+    expect(find.textContaining('2人目は待機した。'), findsOneWidget);
+    expect(find.textContaining('1人目への敵の反撃: 4 ダメージ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('待機ボタンにフォーカスがあっても Space は攻撃を選ぶ', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.pump();
+
+    Focus.of(tester.element(find.text('待機'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+
+    expect(find.textContaining('1人目: 攻撃'), findsOneWidget);
+    expect(find.textContaining('2人目の行動を選択'), findsOneWidget);
+  });
+
+  testWidgets('戦闘不能者を飛ばして生存者だけが行動を選ぶ', (tester) async {
+    final battle = GameState.inBattle(
+      player: const PlayerState(
+        position: GridPosition(2, 2),
+        facing: Direction.south,
+      ),
+      enemyHp: 12,
+      party: const [
+        PartyMemberState(progression: PlayerProgression.initial, hp: 0),
+        PartyMemberState(progression: PlayerProgression.initial, hp: 10),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ExplorationScreen(initialGameState: battle)),
+    );
+    expect(find.textContaining('2人目の行動を選択'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await tester.pump();
+    expect(find.textContaining('2人目は待機した。'), findsOneWidget);
+    expect(find.textContaining('2人目への敵の反撃: 4 ダメージ'), findsOneWidget);
+    expect(find.textContaining('1人目は待機した。'), findsNothing);
+  });
+
+  testWidgets('反撃で戦闘不能になったメンバーは次の選択から飛ばされる', (tester) async {
+    final battle = GameState.inBattle(
+      player: const PlayerState(
+        position: GridPosition(2, 2),
+        facing: Direction.south,
+      ),
+      enemyHp: 12,
+      party: const [
+        PartyMemberState(progression: PlayerProgression.initial, hp: 3),
+        PartyMemberState(progression: PlayerProgression.initial, hp: 10),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ExplorationScreen(initialGameState: battle)),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.pump();
+    expect(find.textContaining('2人目の行動を選択'), findsOneWidget);
+    expect(find.text('HP: 0 / 10    敵 HP: 2 / 12'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.textContaining('勝利！'), findsOneWidget);
+    expect(find.textContaining('2人目の攻撃: 2 ダメージ'), findsOneWidget);
+    expect(find.textContaining('1人目の攻撃:'), findsNothing);
   });
 
   testWidgets('攻撃キーのリピートと長押しは複数ターンを進めない', (tester) async {
@@ -482,14 +606,19 @@ void main() {
     await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
     await tester.pump();
-    expect(find.text('HP: 6 / 10    敵 HP: 2 / 12'), findsOneWidget);
+    expect(find.text('HP: 10 / 10    敵 HP: 12 / 12'), findsOneWidget);
+    expect(find.textContaining('2人目の行動を選択'), findsOneWidget);
 
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('攻撃')),
     );
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('HP: 6 / 10    敵 HP: 2 / 12'), findsOneWidget);
+    expect(find.text('HP: 10 / 10    敵 HP: 12 / 12'), findsOneWidget);
     await gesture.up();
+    await tester.pump();
+    expect(find.text('HP: 6 / 10    敵 HP: 2 / 12'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pump();
     expect(find.textContaining('勝利！'), findsOneWidget);
     expect(find.text('HP: 6 / 12    敵 HP: 0 / 12'), findsOneWidget);
@@ -528,25 +657,20 @@ void main() {
       final viewRect = tester.getRect(find.byType(DungeonView));
       expect(viewRect.width, greaterThanOrEqualTo(200));
       expect(viewRect.height, greaterThanOrEqualTo(100));
-      for (final label in ['攻撃', '確認']) {
-        final button = find.ancestor(
-          of: find.text(label),
-          matching: find.byType(ElevatedButton),
-        );
-        final rect = tester.getRect(button);
-        expect(rect.width, greaterThanOrEqualTo(48));
-        expect(rect.height, greaterThanOrEqualTo(48));
-        expect(rect.left, greaterThanOrEqualTo(0));
-        expect(rect.right, lessThanOrEqualTo(size.width));
-        expect(rect.top, greaterThanOrEqualTo(viewRect.bottom));
-        expect(
-          rect.bottom,
-          lessThanOrEqualTo(size.height - (hasInsets ? 24 : 0)),
-        );
-        if (label == '攻撃') {
+      final selectionRect = tester.getRect(find.textContaining('1人目の行動を選択'));
+      expect(selectionRect.top, greaterThanOrEqualTo(viewRect.top));
+      expect(selectionRect.bottom, lessThanOrEqualTo(viewRect.bottom));
+      expect(
+        selectionRect.overlaps(
+          tester.getRect(find.text('仲間 Lv: 1    EXP: 0    HP: 10 / 10')),
+        ),
+        isFalse,
+      );
+      for (final label in ['攻撃', '待機', '戻る', '確認']) {
+        if (label == '確認') {
           expect(find.bySemanticsLabel('敵のワイヤーフレーム'), findsOneWidget);
           semantics.dispose();
-          for (var i = 0; i < 2; i++) {
+          for (var i = 0; i < 4; i++) {
             await tester.tap(find.text('攻撃'));
             await tester.pump();
           }
@@ -562,7 +686,22 @@ void main() {
               isFalse,
             );
           }
-        } else {
+        }
+        final button = find.ancestor(
+          of: find.text(label),
+          matching: find.byType(ElevatedButton),
+        );
+        final rect = tester.getRect(button);
+        expect(rect.width, greaterThanOrEqualTo(48));
+        expect(rect.height, greaterThanOrEqualTo(48));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(size.width));
+        expect(rect.top, greaterThanOrEqualTo(viewRect.bottom));
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(size.height - (hasInsets ? 24 : 0)),
+        );
+        if (label == '確認') {
           final resultRect = tester.getRect(find.textContaining('勝利！'));
           expect(resultRect.top, greaterThanOrEqualTo(viewRect.top));
           expect(resultRect.bottom, lessThanOrEqualTo(viewRect.bottom));

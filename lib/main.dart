@@ -35,6 +35,7 @@ class ExplorationScreen extends StatefulWidget {
 class _ExplorationScreenState extends State<ExplorationScreen> {
   final _map = DungeonMap.fixed;
   late GameState _game;
+  late List<CombatAction?> _actions;
   AttackResult? _result;
   String? _battleMessage;
 
@@ -42,6 +43,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   void initState() {
     super.initState();
     _game = widget.initialGameState ?? GameState.initial;
+    _actions = List.filled(_game.party.length, null);
     if (_game.inBattle) _battleMessage = '敵が現れた！';
   }
 
@@ -57,21 +59,49 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     });
   }
 
-  void _attack() {
+  int get _selectingMember {
+    for (var index = 0; index < _game.party.length; index++) {
+      if (_game.party[index].isAlive && _actions[index] == null) return index;
+    }
+    return -1;
+  }
+
+  void _selectAction(CombatAction action) {
     if (!_game.inBattle || _result != null) return;
     setState(() {
-      final result = _game.attack();
-      final messages = <String>[
-        for (var index = 0; index < result.attackDamageByMember.length; index++)
-          if (result.attackDamageByMember[index] > 0)
-            '${index + 1}人目の攻撃: ${result.attackDamageByMember[index]} ダメージ',
+      _actions[_selectingMember] = action;
+      if (_selectingMember != -1) return;
+
+      final result = _game.executeTurn(_actions);
+      final messages = <String>[];
+      for (var index = 0; index < result.actionsPerformed.length; index++) {
+        switch (result.actionsPerformed[index]) {
+          case CombatAction.attack:
+            messages.add(
+              '${index + 1}人目の攻撃: ${result.attackDamageByMember[index]} ダメージ',
+            );
+          case CombatAction.wait:
+            messages.add('${index + 1}人目は待機した。');
+          case null:
+            break;
+        }
+      }
+      messages.addAll([
         if (result.counterTargetIndex case final targetIndex?)
           '${targetIndex + 1}人目への敵の反撃: ${result.counterDamage} ダメージ',
-      ];
+      ]);
       _battleMessage = messages.join('\n');
       _game = result.state;
+      _actions = List.filled(_game.party.length, null);
       if (result.outcome != CombatOutcome.ongoing) _result = result;
     });
+  }
+
+  void _previousAction() {
+    if (!_game.inBattle || _result != null) return;
+    final previous = _actions.lastIndexWhere((action) => action != null);
+    if (previous == -1) return;
+    setState(() => _actions[previous] = null);
   }
 
   void _confirmResult() {
@@ -102,10 +132,26 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
         if (_result != null) {
           _confirmResult();
         } else if (_game.inBattle) {
-          _attack();
+          _selectAction(CombatAction.attack);
         }
       }
       return KeyEventResult.handled;
+    }
+
+    if (_game.inBattle && _result == null) {
+      final action = switch (event.logicalKey) {
+        LogicalKeyboardKey.digit1 => CombatAction.attack,
+        LogicalKeyboardKey.digit2 => CombatAction.wait,
+        _ => null,
+      };
+      if (action != null) {
+        if (event is KeyDownEvent) _selectAction(action);
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.backspace) {
+        if (event is KeyDownEvent) _previousAction();
+        return KeyEventResult.handled;
+      }
     }
 
     final action = switch (event.logicalKey) {
@@ -194,7 +240,24 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                         left: 0,
                         right: 0,
                         bottom: 0,
-                        child: _messageBox(_battleMessage!),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _messageBox(_battleMessage!),
+                            _messageBox(
+                              [
+                                for (
+                                  var index = 0;
+                                  index < _actions.length;
+                                  index++
+                                )
+                                  if (_actions[index] case final action?)
+                                    '${index + 1}人目: ${action == CombatAction.attack ? '攻撃' : '待機'}',
+                                '${_selectingMember + 1}人目の行動を選択',
+                              ].join('　'),
+                            ),
+                          ],
+                        ),
                       ),
                     if (result != null)
                       Center(child: _messageBox(_resultMessage(result))),
@@ -212,9 +275,30 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                       children: [
                         if (result != null)
                           Expanded(child: _button('確認', _confirmResult))
-                        else if (_game.inBattle)
-                          Expanded(child: _button('攻撃', _attack))
-                        else if (_game.hasReturned)
+                        else if (_game.inBattle) ...[
+                          Expanded(
+                            child: _button(
+                              '攻撃',
+                              () => _selectAction(CombatAction.attack),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _button(
+                              '待機',
+                              () => _selectAction(CombatAction.wait),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _button(
+                              '戻る',
+                              _actions.any((action) => action != null)
+                                  ? _previousAction
+                                  : null,
+                            ),
+                          ),
+                        ] else if (_game.hasReturned)
                           Expanded(child: _button('再出発', _restart))
                         else ...[
                           Expanded(
@@ -250,7 +334,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     );
   }
 
-  Widget _button(String label, VoidCallback onPressed) => SizedBox(
+  Widget _button(String label, VoidCallback? onPressed) => SizedBox(
     height: 64,
     child: ElevatedButton(onPressed: onPressed, child: Text(label)),
   );
@@ -263,10 +347,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
             '${result.experienceGainedByMember[index] > 0 ? ' EXP +${result.experienceGainedByMember[index]}' : ''}'
             '${result.leveledUpByMember[index] ? ' Lv ${result.partyAfter[index].progression.level}へ成長' : ''}',
       '敵 HP: ${result.enemyHpAfter} / ${GameState.maxEnemyHp}',
-      if (result.outcome == CombatOutcome.defeat) ...[
-        _battleMessage!,
-        '入口に戻り、HPが全回復し、敵が復活した。',
-      ],
+      _battleMessage!,
+      if (result.outcome == CombatOutcome.defeat) ...['入口に戻り、HPが全回復し、敵が復活した。'],
     ];
     return lines.join('\n');
   }
