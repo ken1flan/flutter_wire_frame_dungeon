@@ -56,6 +56,35 @@ void main() {
     expect(find.text('キャンプで保存した。'), findsOneWidget);
   });
 
+  testWidgets('キャンプで個人の傷薬を任意の生存者に使用して保存する', (tester) async {
+    final state = GameState.exploration(
+      party: [
+        PartyMemberState(
+          progression: PlayerProgression.initial,
+          hp: 8,
+          healingItems: 3,
+        ),
+        PartyMemberState.initial,
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ExplorationScreen(initialGameState: state)),
+    );
+
+    await tester.tap(find.text('キャンプ'));
+    await tester.pump();
+    await tester.tap(find.text('1人目 傷薬'));
+    await tester.pump();
+    await tester.tap(find.text('1人目へ'));
+    await tester.pump();
+
+    expect(find.text('HP: 10 / 10'), findsOneWidget);
+    expect(find.text('傷薬: 2    仲間 傷薬: 3'), findsOneWidget);
+    final preferences = await SharedPreferences.getInstance();
+    final saved = preferences.getString('wireframe_dungeon.save');
+    expect(saved, contains('"healingItems":2'));
+  });
+
   testWidgets('戦闘勝利時にパーティー状態を保存する', (tester) async {
     final battle = GameState.inBattle(
       player: const PlayerState(
@@ -80,6 +109,37 @@ void main() {
     expect(find.textContaining('勝利！'), findsOneWidget);
     final preferences = await SharedPreferences.getInstance();
     expect(preferences.getString('wireframe_dungeon.save'), isNotNull);
+  });
+
+  testWidgets('戦闘中に傷薬を使用すると個人所持とHPを更新する', (tester) async {
+    final battle = GameState.inBattle(
+      player: const PlayerState(
+        position: GameState.enemyPosition,
+        facing: Direction.south,
+      ),
+      enemyHp: GameState.maxEnemyHp,
+      party: [
+        PartyMemberState(
+          progression: PlayerProgression.initial,
+          hp: 6,
+          healingItems: 3,
+        ),
+        PartyMemberState.initial,
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ExplorationScreen(initialGameState: battle)),
+    );
+
+    await tester.tap(find.text('傷薬'));
+    await tester.pump();
+    await tester.tap(find.text('1人目へ'));
+    await tester.pump();
+    await tester.tap(find.text('待機'));
+    await tester.pump();
+
+    expect(find.text('HP: 6 / 10    敵 HP: 12 / 12'), findsOneWidget);
+    expect(find.text('傷薬: 2    仲間 傷薬: 3'), findsOneWidget);
   });
   testWidgets('初期画面に固定マップと初期プレイヤーを表示する', (tester) async {
     await tester.pumpWidget(const MyApp());

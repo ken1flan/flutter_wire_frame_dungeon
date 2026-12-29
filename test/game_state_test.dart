@@ -45,6 +45,43 @@ void main() {
     expect(state.turnRight, throwsStateError);
   });
 
+  test('キャンプで個人の傷薬を任意の生存者に使用する', () {
+    final before = GameState.exploration(
+      party: [
+        PartyMemberState(
+          progression: member().progression,
+          hp: 7,
+          healingItems: 3,
+        ),
+        member(hp: 4),
+      ],
+    );
+
+    final used = before.useHealingItem(sourceIndex: 0, targetIndex: 1);
+
+    expect(used.party.map((partyMember) => partyMember.hp), [7, 9]);
+    expect(used.party.map((partyMember) => partyMember.healingItems), [2, 3]);
+  });
+
+  test('戦闘中の傷薬使用は個人所持を減らし敵の反撃を受ける', () {
+    final state = battle(party: [member(hp: 6), member(hp: 6)]);
+
+    final result = state.executeTurn(
+      [CombatAction.useItem, CombatAction.attack],
+      itemTargets: [1, null],
+    );
+
+    expect(result.healingAmountByMember, [4, 0]);
+    expect(result.healingTargetByMember, [1, null]);
+    expect(result.partyAfter.map((partyMember) => partyMember.hp), [2, 10]);
+    expect(result.partyAfter.map((partyMember) => partyMember.healingItems), [
+      2,
+      3,
+    ]);
+    expect(result.counterTargetIndex, 0);
+    expect(result.counterDamage, 4);
+  });
+
   test('安全な拠点状態を保存形式へ変換して復元できる', () {
     var state = GameState.initial.turnLeft().moveForward().turnRight();
     for (var i = 0; i < 3; i++) {
@@ -61,7 +98,10 @@ void main() {
     expect(restored.player.position, PlayerState.initial.position);
     expect(restored.player.facing, PlayerState.initial.facing);
     expect(restored.party.map((member) => member.hp), [10, 10]);
-    expect(restored.party.map((member) => member.progression.experience), [0, 0]);
+    expect(restored.party.map((member) => member.progression.experience), [
+      0,
+      0,
+    ]);
     expect(restored.enemyDefeated, isFalse);
   });
 
@@ -78,7 +118,27 @@ void main() {
     expect(restored.inBattle, isFalse);
     expect(restored.enemyDefeated, isFalse);
     expect(restored.party.map((member) => member.hp), [14, 12]);
-    expect(restored.party.map((member) => member.progression.experience), [30, 10]);
+    expect(restored.party.map((member) => member.progression.experience), [
+      30,
+      10,
+    ]);
+  });
+
+  test('傷薬の個人所持数を保存形式へ変換して復元できる', () {
+    final state = GameState.exploration(
+      party: [
+        PartyMemberState(
+          progression: PlayerProgression.initial,
+          hp: 8,
+          healingItems: 1,
+        ),
+        PartyMemberState.initial,
+      ],
+    );
+
+    final restored = GameState.fromJson(state.toJson());
+
+    expect(restored.party.map((member) => member.healingItems), [1, 3]);
   });
 
   test('壁に阻まれた移動や旋回では遭遇せず、探索中の攻撃を拒否する', () {

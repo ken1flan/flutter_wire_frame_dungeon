@@ -40,6 +40,10 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   final _map = DungeonMap.fixed;
   late GameState _game;
   late List<CombatAction?> _actions;
+  late List<int?> _itemTargets;
+  int? _combatItemSourceIndex;
+  bool _campItemSourceSelection = false;
+  int? _campItemSourceIndex;
   AttackResult? _result;
   String? _battleMessage;
   SharedPreferences? _preferences;
@@ -52,6 +56,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     super.initState();
     _game = widget.initialGameState ?? GameState.initial;
     _actions = List.filled(_game.party.length, null);
+    _itemTargets = List.filled(_game.party.length, null);
     if (_game.inBattle) _battleMessage = '敵が現れた！';
     if (widget.initialGameState == null) _loadSave();
   }
@@ -72,6 +77,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
         _resumeCandidate = state;
         _game = state;
         _actions = List.filled(state.party.length, null);
+        _itemTargets = List.filled(state.party.length, null);
         _resumePromptPending = true;
       });
     } on FormatException {
@@ -80,13 +86,9 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
   }
 
   Future<void> _saveSafeState() async {
-    final preferences = _preferences ??
-        await SharedPreferences.getInstance();
+    final preferences = _preferences ?? await SharedPreferences.getInstance();
     _preferences = preferences;
-    await preferences.setString(
-      _saveKey,
-      jsonEncode(_game.toJson()),
-    );
+    await preferences.setString(_saveKey, jsonEncode(_game.toJson()));
   }
 
   void _resumeSavedGame() {
@@ -104,6 +106,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     setState(() {
       _game = GameState.initial;
       _actions = List.filled(_game.party.length, null);
+      _itemTargets = List.filled(_game.party.length, null);
       _result = null;
       _battleMessage = null;
       _resumePromptPending = false;
@@ -129,6 +132,39 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     if (_game.inBattle || _game.hasReturned || _result != null) return;
     setState(() {
       _campMessage = 'キャンプで保存した。';
+      _campItemSourceSelection = true;
+      _campItemSourceIndex = null;
+      _saveSafeState();
+    });
+  }
+
+  void _cancelCampItem() {
+    setState(() {
+      _campItemSourceSelection = false;
+      _campItemSourceIndex = null;
+    });
+  }
+
+  void _selectCampItemSource(int sourceIndex) {
+    if (_campItemSourceIndex != null) return;
+    final member = _game.party[sourceIndex];
+    if (!member.isAlive || member.healingItems < 1) return;
+    setState(() => _campItemSourceIndex = sourceIndex);
+  }
+
+  void _useCampItem(int targetIndex) {
+    final sourceIndex = _campItemSourceIndex;
+    if (sourceIndex == null) return;
+    final target = _game.party[targetIndex];
+    if (!target.isAlive || target.hp >= target.maxHp) return;
+    setState(() {
+      _game = _game.useHealingItem(
+        sourceIndex: sourceIndex,
+        targetIndex: targetIndex,
+      );
+      _campMessage = '${targetIndex + 1}人目を傷薬で5 HP回復した。';
+      _campItemSourceSelection = false;
+      _campItemSourceIndex = null;
       _saveSafeState();
     });
   }
@@ -140,35 +176,80 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     return -1;
   }
 
+  void _executeCombatTurn() {
+    final result = _game.executeTurn(_actions, itemTargets: _itemTargets);
+    final messages = <String>[];
+    for (var index = 0; index < result.actionsPerformed.length; index++) {
+      switch (result.actionsPerformed[index]) {
+        case CombatAction.attack:
+          messages.add(
+            '${index + 1}人目の攻撃: ${result.attackDamageByMember[index]} ダメージ',
+          );
+        case CombatAction.wait:
+          messages.add('${index + 1}人目は待機した。');
+        case CombatAction.useItem:
+          final targetIndex = result.healingTargetByMember[index];
+          if (targetIndex != null) {
+            messages.add(
+              '${index + 1}人目は傷薬を使い、'
+              '${targetIndex + 1}人目を${result.healingAmountByMember[index]} HP回復した。',
+            );
+          }
+        case null:
+          break;
+      }
+    }
+    messages.addAll([
+      if (result.counterTargetIndex case final targetIndex?)
+        '${targetIndex + 1}人目への敵の反撃: ${result.counterDamage} ダメージ',
+    ]);
+    _battleMessage = messages.join('\n');
+    _game = result.state;
+    _actions = List.filled(_game.party.length, null);
+    _itemTargets = List.filled(_game.party.length, null);
+    if (result.outcome != CombatOutcome.ongoing) _result = result;
+    if (result.outcome != CombatOutcome.ongoing) _saveSafeState();
+  }
+
+  void _requestItemTarget() {
+    if (!_game.inBattle || _result != null) return;
+    final sourceIndex = _selectingMember;
+    if (sourceIndex < 0 ||
+        !_game.party[sourceIndex].isAlive ||
+        _game.party[sourceIndex].healingItems < 1) {
+      return;
+    }
+    setState(() => _combatItemSourceIndex = sourceIndex);
+  }
+
+  void _selectItemTarget(int targetIndex) {
+    final sourceIndex = _combatItemSourceIndex;
+    if (sourceIndex == null) return;
+    final target = _game.party[targetIndex];
+    if (!target.isAlive || target.hp >= target.maxHp) return;
+    setState(() {
+      _actions[sourceIndex] = CombatAction.useItem;
+      _itemTargets[sourceIndex] = targetIndex;
+      _combatItemSourceIndex = null;
+      if (_selectingMember != -1) return;
+      _executeCombatTurn();
+    });
+  }
+
+  void _cancelItemTarget() {
+    setState(() => _combatItemSourceIndex = null);
+  }
+
   void _selectAction(CombatAction action) {
     if (!_game.inBattle || _result != null) return;
+    if (action == CombatAction.useItem) {
+      _requestItemTarget();
+      return;
+    }
     setState(() {
       _actions[_selectingMember] = action;
       if (_selectingMember != -1) return;
-
-      final result = _game.executeTurn(_actions);
-      final messages = <String>[];
-      for (var index = 0; index < result.actionsPerformed.length; index++) {
-        switch (result.actionsPerformed[index]) {
-          case CombatAction.attack:
-            messages.add(
-              '${index + 1}人目の攻撃: ${result.attackDamageByMember[index]} ダメージ',
-            );
-          case CombatAction.wait:
-            messages.add('${index + 1}人目は待機した。');
-          case null:
-            break;
-        }
-      }
-      messages.addAll([
-        if (result.counterTargetIndex case final targetIndex?)
-          '${targetIndex + 1}人目への敵の反撃: ${result.counterDamage} ダメージ',
-      ]);
-      _battleMessage = messages.join('\n');
-      _game = result.state;
-      _actions = List.filled(_game.party.length, null);
-      if (result.outcome != CombatOutcome.ongoing) _result = result;
-      if (result.outcome != CombatOutcome.ongoing) _saveSafeState();
+      _executeCombatTurn();
     });
   }
 
@@ -176,7 +257,10 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     if (!_game.inBattle || _result != null) return;
     final previous = _actions.lastIndexWhere((action) => action != null);
     if (previous == -1) return;
-    setState(() => _actions[previous] = null);
+    setState(() {
+      _actions[previous] = null;
+      _itemTargets[previous] = null;
+    });
   }
 
   void _confirmResult() {
@@ -191,6 +275,11 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     if (!_game.hasReturned) return;
     setState(() {
       _game = _game.restart();
+      _actions = List.filled(_game.party.length, null);
+      _itemTargets = List.filled(_game.party.length, null);
+      _combatItemSourceIndex = null;
+      _campItemSourceSelection = false;
+      _campItemSourceIndex = null;
       _battleMessage = null;
       _campMessage = null;
       _saveSafeState();
@@ -203,6 +292,36 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
           (event.logicalKey == LogicalKeyboardKey.enter ||
               event.logicalKey == LogicalKeyboardKey.space)) {
         _resumeSavedGame();
+        return KeyEventResult.handled;
+      }
+      if (_campItemSourceSelection) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.digit1 ||
+                event.logicalKey == LogicalKeyboardKey.digit2)) {
+          final index = event.logicalKey == LogicalKeyboardKey.digit1 ? 0 : 1;
+          if (_campItemSourceIndex == null) {
+            _selectCampItemSource(index);
+          } else {
+            _useCampItem(index);
+          }
+        }
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.backspace) {
+          _cancelCampItem();
+        }
+        return KeyEventResult.handled;
+      }
+      if (_combatItemSourceIndex != null && _game.inBattle) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.digit1 ||
+                event.logicalKey == LogicalKeyboardKey.digit2)) {
+          final index = event.logicalKey == LogicalKeyboardKey.digit1 ? 0 : 1;
+          _selectItemTarget(index);
+        }
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.backspace) {
+          _cancelItemTarget();
+        }
         return KeyEventResult.handled;
       }
       return KeyEventResult.handled;
@@ -228,6 +347,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
       final action = switch (event.logicalKey) {
         LogicalKeyboardKey.digit1 => CombatAction.attack,
         LogicalKeyboardKey.digit2 => CombatAction.wait,
+        LogicalKeyboardKey.digit3 => CombatAction.useItem,
         _ => null,
       };
       if (action != null) {
@@ -240,7 +360,9 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
       }
     }
 
-    if (!_game.inBattle && !_game.hasReturned && _result == null &&
+    if (!_game.inBattle &&
+        !_game.hasReturned &&
+        _result == null &&
         event.logicalKey == LogicalKeyboardKey.keyC) {
       if (event is KeyDownEvent) _camp();
       return KeyEventResult.handled;
@@ -322,6 +444,12 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                                 style: const TextStyle(color: Colors.white),
                                 textAlign: TextAlign.center,
                               ),
+                              Text(
+                                '傷薬: ${displayedParty[0].healingItems}'
+                                '    仲間 傷薬: ${displayedParty[1].healingItems}',
+                                style: const TextStyle(color: Colors.white),
+                                textAlign: TextAlign.center,
+                              ),
                             ],
                           ),
                         ),
@@ -344,7 +472,12 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                                   index++
                                 )
                                   if (_actions[index] case final action?)
-                                    '${index + 1}人目: ${action == CombatAction.attack ? '攻撃' : '待機'}',
+                                    '${index + 1}人目: '
+                                        '${action == CombatAction.attack
+                                            ? '攻撃'
+                                            : action == CombatAction.wait
+                                            ? '待機'
+                                            : '傷薬'}',
                                 '${_selectingMember + 1}人目の行動を選択',
                               ].join('　'),
                             ),
@@ -358,11 +491,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                     if (_campMessage != null)
                       Center(child: _messageBox(_campMessage!)),
                     if (_resumePromptPending)
-                      Center(
-                        child: _messageBox(
-                          '保存した冒険を再開しますか？',
-                        ),
-                      ),
+                      Center(child: _messageBox('保存した冒険を再開しますか？')),
                   ],
                 ),
               ),
@@ -379,7 +508,51 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                           Expanded(child: _button('最初から', _startNewGame)),
                         ] else if (result != null)
                           Expanded(child: _button('確認', _confirmResult))
-                        else if (_game.inBattle) ...[
+                        else if (_campItemSourceSelection) ...[
+                          for (
+                            var index = 0;
+                            index < _game.party.length;
+                            index++
+                          )
+                            Expanded(
+                              child: _button(
+                                _campItemSourceIndex == null
+                                    ? '${index + 1}人目 傷薬'
+                                    : '${index + 1}人目へ',
+                                _campItemSourceIndex == null
+                                    ? (_game.party[index].isAlive &&
+                                              _game.party[index].healingItems >
+                                                  0
+                                          ? () => _selectCampItemSource(index)
+                                          : null)
+                                    : (_game.party[index].isAlive &&
+                                              _game.party[index].hp <
+                                                  _game.party[index].maxHp
+                                          ? () => _useCampItem(index)
+                                          : null),
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          Expanded(child: _button('戻る', _cancelCampItem)),
+                        ] else if (_combatItemSourceIndex != null) ...[
+                          for (
+                            var index = 0;
+                            index < _game.party.length;
+                            index++
+                          )
+                            Expanded(
+                              child: _button(
+                                '${index + 1}人目へ',
+                                _game.party[index].isAlive &&
+                                        _game.party[index].hp <
+                                            _game.party[index].maxHp
+                                    ? () => _selectItemTarget(index)
+                                    : null,
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          Expanded(child: _button('戻る', _cancelItemTarget)),
+                        ] else if (_game.inBattle) ...[
                           Expanded(
                             child: _button(
                               '攻撃',
@@ -391,6 +564,19 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                             child: _button(
                               '待機',
                               () => _selectAction(CombatAction.wait),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _button(
+                              '傷薬',
+                              _selectingMember >= 0 &&
+                                      _game
+                                              .party[_selectingMember]
+                                              .healingItems >
+                                          0
+                                  ? () => _selectAction(CombatAction.useItem)
+                                  : null,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -426,9 +612,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: _button('キャンプ', _camp),
-                          ),
+                          Expanded(child: _button('キャンプ', _camp)),
                         ],
                       ],
                     ),
