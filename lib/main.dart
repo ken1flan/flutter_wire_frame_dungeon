@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dungeon_view.dart';
 import 'exploration.dart';
@@ -33,11 +36,16 @@ class ExplorationScreen extends StatefulWidget {
 }
 
 class _ExplorationScreenState extends State<ExplorationScreen> {
+  static const _saveKey = 'wireframe_dungeon.save';
   final _map = DungeonMap.fixed;
   late GameState _game;
   late List<CombatAction?> _actions;
   AttackResult? _result;
   String? _battleMessage;
+  SharedPreferences? _preferences;
+  GameState? _resumeCandidate;
+  bool _resumePromptPending = false;
+  String? _campMessage;
 
   @override
   void initState() {
@@ -45,17 +53,83 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     _game = widget.initialGameState ?? GameState.initial;
     _actions = List.filled(_game.party.length, null);
     if (_game.inBattle) _battleMessage = '敵が現れた！';
+    if (widget.initialGameState == null) _loadSave();
+  }
+
+  Future<void> _loadSave() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    _preferences = preferences;
+    final saved = preferences.getString(_saveKey);
+    if (saved == null) return;
+    try {
+      final json = jsonDecode(saved);
+      if (json is! Map) return;
+      final state = GameState.fromJson(
+        json.map((key, value) => MapEntry(key.toString(), value)),
+      );
+      setState(() {
+        _resumeCandidate = state;
+        _game = state;
+        _actions = List.filled(state.party.length, null);
+        _resumePromptPending = true;
+      });
+    } on FormatException {
+      await preferences.remove(_saveKey);
+    }
+  }
+
+  Future<void> _saveSafeState() async {
+    final preferences = _preferences ??
+        await SharedPreferences.getInstance();
+    _preferences = preferences;
+    await preferences.setString(
+      _saveKey,
+      jsonEncode(_game.toJson()),
+    );
+  }
+
+  void _resumeSavedGame() {
+    if (!_resumePromptPending || _resumeCandidate == null) return;
+    setState(() {
+      _resumePromptPending = false;
+      _resumeCandidate = null;
+    });
+  }
+
+  Future<void> _startNewGame() async {
+    if (!_resumePromptPending) return;
+    await _preferences?.remove(_saveKey);
+    if (!mounted) return;
+    setState(() {
+      _game = GameState.initial;
+      _actions = List.filled(_game.party.length, null);
+      _result = null;
+      _battleMessage = null;
+      _resumePromptPending = false;
+      _resumeCandidate = null;
+    });
   }
 
   void _perform(_ExplorationAction action) {
     if (_game.inBattle || _game.hasReturned || _result != null) return;
     setState(() {
+      _campMessage = null;
       _game = switch (action) {
         _ExplorationAction.forward => _game.moveForward(),
         _ExplorationAction.turnLeft => _game.turnLeft(),
         _ExplorationAction.turnRight => _game.turnRight(),
       };
       if (_game.inBattle) _battleMessage = '敵が現れた！';
+      if (_game.hasReturned) _saveSafeState();
+    });
+  }
+
+  void _camp() {
+    if (_game.inBattle || _game.hasReturned || _result != null) return;
+    setState(() {
+      _campMessage = 'キャンプで保存した。';
+      _saveSafeState();
     });
   }
 
@@ -94,6 +168,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
       _game = result.state;
       _actions = List.filled(_game.party.length, null);
       if (result.outcome != CombatOutcome.ongoing) _result = result;
+      if (result.outcome != CombatOutcome.ongoing) _saveSafeState();
     });
   }
 
@@ -117,10 +192,21 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     setState(() {
       _game = _game.restart();
       _battleMessage = null;
+      _campMessage = null;
+      _saveSafeState();
     });
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (_resumePromptPending) {
+      if (event is KeyDownEvent &&
+          (event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.space)) {
+        _resumeSavedGame();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey == LogicalKeyboardKey.space ||
         event.logicalKey == LogicalKeyboardKey.enter) {
       if (_game.hasReturned) {
@@ -152,6 +238,12 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
         if (event is KeyDownEvent) _previousAction();
         return KeyEventResult.handled;
       }
+    }
+
+    if (!_game.inBattle && !_game.hasReturned && _result == null &&
+        event.logicalKey == LogicalKeyboardKey.keyC) {
+      if (event is KeyDownEvent) _camp();
+      return KeyEventResult.handled;
     }
 
     final action = switch (event.logicalKey) {
@@ -263,6 +355,14 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                       Center(child: _messageBox(_resultMessage(result))),
                     if (_game.hasReturned)
                       Center(child: _messageBox('帰ってきた！\n再出発時にHPが全回復します。')),
+                    if (_campMessage != null)
+                      Center(child: _messageBox(_campMessage!)),
+                    if (_resumePromptPending)
+                      Center(
+                        child: _messageBox(
+                          '保存した冒険を再開しますか？',
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -273,7 +373,11 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                     constraints: const BoxConstraints(maxWidth: 480),
                     child: Row(
                       children: [
-                        if (result != null)
+                        if (_resumePromptPending) ...[
+                          Expanded(child: _button('再開', _resumeSavedGame)),
+                          const SizedBox(width: 8),
+                          Expanded(child: _button('最初から', _startNewGame)),
+                        ] else if (result != null)
                           Expanded(child: _button('確認', _confirmResult))
                         else if (_game.inBattle) ...[
                           Expanded(
@@ -320,6 +424,10 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                               '右旋回',
                               () => _perform(_ExplorationAction.turnRight),
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _button('キャンプ', _camp),
                           ),
                         ],
                       ],

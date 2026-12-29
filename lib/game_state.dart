@@ -157,6 +157,89 @@ final class GameState {
     hasReturned: false,
   );
 
+  Map<String, Object> toJson() => {
+    'version': 1,
+    'playerX': player.position.x,
+    'playerY': player.position.y,
+    'facing': player.facing.name,
+    'party': [
+      for (final member in party)
+        {
+          'experience': member.progression.experience,
+          'hp': member.hp,
+        },
+    ],
+    'enemyDefeated': enemyDefeated,
+    'hasReturned': hasReturned,
+  };
+
+  factory GameState.fromJson(Map<String, Object?> json) {
+    if (json['version'] != 1) {
+      throw const FormatException('Unsupported save version.');
+    }
+    final playerX = json['playerX'];
+    final playerY = json['playerY'];
+    final facingName = json['facing'];
+    final partyJson = json['party'];
+    final enemyDefeated = json['enemyDefeated'];
+    final hasReturned = json['hasReturned'];
+    if (playerX is! int ||
+        playerY is! int ||
+        facingName is! String ||
+        partyJson is! List ||
+        partyJson.length != 2 ||
+        enemyDefeated is! bool ||
+        hasReturned is! bool) {
+      throw const FormatException('Invalid saved game state.');
+    }
+
+    final facing = switch (facingName) {
+      'north' => Direction.north,
+      'east' => Direction.east,
+      'south' => Direction.south,
+      'west' => Direction.west,
+      _ => null,
+    };
+    if (facing == null) {
+      throw const FormatException('Invalid saved facing.');
+    }
+
+    final party = <PartyMemberState>[];
+    for (final item in partyJson) {
+      if (item is! Map) {
+        throw const FormatException('Invalid saved party.');
+      }
+      final experience = item['experience'];
+      final hp = item['hp'];
+      if (experience is! int || hp is! int) {
+        throw const FormatException('Invalid saved party member.');
+      }
+      party.add(
+        PartyMemberState(
+          progression: PlayerProgression.fromExperience(experience),
+          hp: hp,
+        ),
+      );
+    }
+
+    final player = PlayerState(
+      position: GridPosition(playerX, playerY),
+      facing: facing,
+    );
+    final state = GameState._(
+      player: player,
+      party: party,
+      enemyHp: null,
+      enemyDefeated: enemyDefeated,
+      hasReturned: hasReturned,
+    );
+    if (!DungeonMap.fixed.isWalkable(player.position) ||
+        party.any((member) => member.hp < 0 || member.hp > member.maxHp)) {
+      throw const FormatException('Saved game state is out of range.');
+    }
+    return state;
+  }
+
   final PlayerState player;
   final List<PartyMemberState> party;
   final int? enemyHp;
