@@ -45,6 +45,42 @@ void main() {
     expect(state.turnRight, throwsStateError);
   });
 
+  test('安全な拠点状態を保存形式へ変換して復元できる', () {
+    var state = GameState.initial.turnLeft().moveForward().turnRight();
+    for (var i = 0; i < 3; i++) {
+      state = state.moveForward();
+    }
+    state = state.turnRight();
+    for (var i = 0; i < 4; i++) {
+      state = state.moveForward();
+    }
+
+    expect(state.hasReturned, isTrue);
+    final restored = GameState.fromJson(state.toJson());
+    expect(restored.hasReturned, isTrue);
+    expect(restored.player.position, PlayerState.initial.position);
+    expect(restored.player.facing, PlayerState.initial.facing);
+    expect(restored.party.map((member) => member.hp), [10, 10]);
+    expect(restored.party.map((member) => member.progression.experience), [0, 0]);
+    expect(restored.enemyDefeated, isFalse);
+  });
+
+  test('戦闘不能後の入口復帰状態を保存形式へ変換して復元できる', () {
+    final defeated = attack(
+      battle(
+        party: [member(experience: 30, hp: 1), member(experience: 10, hp: 0)],
+      ),
+    );
+
+    final restored = GameState.fromJson(defeated.state.toJson());
+    expect(restored.player.position, PlayerState.initial.position);
+    expect(restored.player.facing, PlayerState.initial.facing);
+    expect(restored.inBattle, isFalse);
+    expect(restored.enemyDefeated, isFalse);
+    expect(restored.party.map((member) => member.hp), [14, 12]);
+    expect(restored.party.map((member) => member.progression.experience), [30, 10]);
+  });
+
   test('壁に阻まれた移動や旋回では遭遇せず、探索中の攻撃を拒否する', () {
     final beforeWall = GameState.initial.turnRight().moveForward().turnLeft();
     expect(beforeWall.player.position, const GridPosition(1, 2));

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_wire_frame_dungeon/dungeon_view.dart';
@@ -5,8 +7,80 @@ import 'package:flutter_wire_frame_dungeon/exploration.dart';
 import 'package:flutter_wire_frame_dungeon/game_state.dart';
 import 'package:flutter_wire_frame_dungeon/main.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('保存した拠点状態を起動時に再開できる', (tester) async {
+    addTearDown(() => SharedPreferences.setMockInitialValues({}));
+    var saved = GameState.initial.turnLeft().moveForward().turnRight();
+    for (var i = 0; i < 3; i++) {
+      saved = saved.moveForward();
+    }
+    saved = saved.turnRight();
+    for (var i = 0; i < 4; i++) {
+      saved = saved.moveForward();
+    }
+    SharedPreferences.setMockInitialValues({
+      'wireframe_dungeon.save': jsonEncode(saved.toJson()),
+    });
+
+    await tester.pumpWidget(const MyApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('保存した冒険を再開しますか？'), findsOneWidget);
+    expect(find.text('再開'), findsOneWidget);
+    expect(find.text('最初から'), findsOneWidget);
+    await tester.tap(find.text('再開'));
+    await tester.pump();
+    expect(find.text('保存した冒険を再開しますか？'), findsNothing);
+    expect(find.text('再出発'), findsOneWidget);
+  });
+
+  testWidgets('キャンプとキーカンプで探索状態を保存する', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('キャンプ'));
+    await tester.pump();
+    expect(find.text('キャンプで保存した。'), findsOneWidget);
+
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('wireframe_dungeon.save'), isNotNull);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.pump();
+    expect(find.text('キャンプで保存した。'), findsOneWidget);
+  });
+
+  testWidgets('戦闘勝利時にパーティー状態を保存する', (tester) async {
+    final battle = GameState.inBattle(
+      player: const PlayerState(
+        position: GameState.enemyPosition,
+        facing: Direction.south,
+      ),
+      enemyHp: GameState.maxEnemyHp,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ExplorationScreen(initialGameState: battle)),
+    );
+
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
+    await tester.tap(find.text('攻撃'));
+    await tester.pump();
+
+    expect(find.textContaining('勝利！'), findsOneWidget);
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('wireframe_dungeon.save'), isNotNull);
+  });
   testWidgets('初期画面に固定マップと初期プレイヤーを表示する', (tester) async {
     await tester.pumpWidget(const MyApp());
 
