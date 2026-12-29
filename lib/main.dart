@@ -37,6 +37,7 @@ class ExplorationScreen extends StatefulWidget {
 
 class _ExplorationScreenState extends State<ExplorationScreen> {
   static const _saveKey = 'wireframe_dungeon.save';
+  static const _partyMemberNames = ['ガルド', 'ストリングピッカー'];
   final _map = DungeonMap.fixed;
   late GameState _game;
   late List<CombatAction?> _actions;
@@ -162,7 +163,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
         sourceIndex: sourceIndex,
         targetIndex: targetIndex,
       );
-      _campMessage = '${targetIndex + 1}人目を傷薬で5 HP回復した。';
+      _campMessage = '${_partyMemberNames[targetIndex]}を傷薬で5 HP回復した。';
       _campItemSourceSelection = false;
       _campItemSourceIndex = null;
       _saveSafeState();
@@ -183,16 +184,18 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
       switch (result.actionsPerformed[index]) {
         case CombatAction.attack:
           messages.add(
-            '${index + 1}人目の攻撃: ${result.attackDamageByMember[index]} ダメージ',
+            '${_partyMemberNames[index]}の攻撃: '
+            '${result.attackDamageByMember[index]} ダメージ',
           );
         case CombatAction.wait:
-          messages.add('${index + 1}人目は待機した。');
+          messages.add('${_partyMemberNames[index]}は待機した。');
         case CombatAction.useItem:
           final targetIndex = result.healingTargetByMember[index];
           if (targetIndex != null) {
             messages.add(
-              '${index + 1}人目は傷薬を使い、'
-              '${targetIndex + 1}人目を${result.healingAmountByMember[index]} HP回復した。',
+              '${_partyMemberNames[index]}は傷薬を使い、'
+              '${_partyMemberNames[targetIndex]}を'
+              '${result.healingAmountByMember[index]} HP回復した。',
             );
           }
         case null:
@@ -201,7 +204,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     }
     messages.addAll([
       if (result.counterTargetIndex case final targetIndex?)
-        '${targetIndex + 1}人目への敵の反撃: ${result.counterDamage} ダメージ',
+        '${_partyMemberNames[targetIndex]}への敵の反撃: '
+            '${result.counterDamage} ダメージ',
     ]);
     _battleMessage = messages.join('\n');
     _game = result.state;
@@ -426,7 +430,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Lv: ${displayedParty[0].progression.level}'
+                                '${_partyMemberNames[0]} Lv: '
+                                '${displayedParty[0].progression.level}'
                                 '    EXP: ${displayedParty[0].progression.experience}',
                                 style: const TextStyle(color: Colors.white),
                                 textAlign: TextAlign.center,
@@ -438,15 +443,18 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                                 textAlign: TextAlign.center,
                               ),
                               Text(
-                                '仲間 Lv: ${displayedParty[1].progression.level}'
+                                '${_partyMemberNames[1]} Lv: '
+                                '${displayedParty[1].progression.level}'
                                 '    EXP: ${displayedParty[1].progression.experience}'
                                 '    HP: ${displayedParty[1].hp} / ${displayedParty[1].maxHp}',
                                 style: const TextStyle(color: Colors.white),
                                 textAlign: TextAlign.center,
                               ),
                               Text(
-                                '傷薬: ${displayedParty[0].healingItems}'
-                                '    仲間 傷薬: ${displayedParty[1].healingItems}',
+                                '${_partyMemberNames[0]} 傷薬: '
+                                '${displayedParty[0].healingItems}'
+                                '    ${_partyMemberNames[1]} 傷薬: '
+                                '${displayedParty[1].healingItems}',
                                 style: const TextStyle(color: Colors.white),
                                 textAlign: TextAlign.center,
                               ),
@@ -472,13 +480,13 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                                   index++
                                 )
                                   if (_actions[index] case final action?)
-                                    '${index + 1}人目: '
+                                    '${_partyMemberNames[index]}: '
                                         '${action == CombatAction.attack
                                             ? '攻撃'
                                             : action == CombatAction.wait
                                             ? '待機'
                                             : '傷薬'}',
-                                '${_selectingMember + 1}人目の行動を選択',
+                                '${_partyMemberNames[_selectingMember]}の行動を選択',
                               ].join('　'),
                             ),
                           ],
@@ -517,8 +525,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                             Expanded(
                               child: _button(
                                 _campItemSourceIndex == null
-                                    ? '${index + 1}人目 傷薬'
-                                    : '${index + 1}人目へ',
+                                    ? '${_partyMemberNames[index]} 傷薬'
+                                    : '${_partyMemberNames[index]}へ',
                                 _campItemSourceIndex == null
                                     ? (_game.party[index].isAlive &&
                                               _game.party[index].healingItems >
@@ -542,7 +550,7 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
                           )
                             Expanded(
                               child: _button(
-                                '${index + 1}人目へ',
+                                '${_partyMemberNames[index]}へ',
                                 _game.party[index].isAlive &&
                                         _game.party[index].hp <
                                             _game.party[index].maxHp
@@ -635,7 +643,8 @@ class _ExplorationScreenState extends State<ExplorationScreen> {
     final lines = <String>[
       result.outcome == CombatOutcome.victory ? '勝利！' : '敗北…',
       for (var index = 0; index < result.partyAfter.length; index++)
-        '${index + 1}人目 HP: ${result.partyAfter[index].hp} / ${result.partyAfter[index].maxHp}'
+        '${_partyMemberNames[index]} HP: '
+            '${result.partyAfter[index].hp} / ${result.partyAfter[index].maxHp}'
             '${result.experienceGainedByMember[index] > 0 ? ' EXP +${result.experienceGainedByMember[index]}' : ''}'
             '${result.leveledUpByMember[index] ? ' Lv ${result.partyAfter[index].progression.level}へ成長' : ''}',
       '敵 HP: ${result.enemyHpAfter} / ${GameState.maxEnemyHp}',
