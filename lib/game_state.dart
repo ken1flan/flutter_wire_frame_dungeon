@@ -2,7 +2,7 @@ import 'exploration.dart';
 
 enum CombatOutcome { ongoing, victory, defeat }
 
-enum CombatAction { attack, wait }
+enum CombatAction { attack, wait, useItem }
 
 final class PlayerProgression {
   const PlayerProgression._(this.experience, this.level);
@@ -35,15 +35,21 @@ final class PlayerProgression {
 }
 
 final class PartyMemberState {
-  const PartyMemberState({required this.progression, required this.hp});
+  const PartyMemberState({
+    required this.progression,
+    required this.hp,
+    this.healingItems = 3,
+  });
 
   static const initial = PartyMemberState(
     progression: PlayerProgression.initial,
     hp: GameState.initialPlayerMaxHp,
+    healingItems: 3,
   );
 
   final PlayerProgression progression;
   final int hp;
+  final int healingItems;
 
   int get maxHp => progression.maxHp;
   bool get isAlive => hp > 0;
@@ -56,6 +62,8 @@ final class AttackResult {
     required List<PartyMemberState> partyAfter,
     required List<CombatAction?> actionsPerformed,
     required List<int> attackDamageByMember,
+    required List<int> healingAmountByMember,
+    required List<int?> healingTargetByMember,
     required List<int> experienceGainedByMember,
     required List<bool> leveledUpByMember,
     required this.enemyHpAfter,
@@ -64,6 +72,8 @@ final class AttackResult {
   }) : partyAfter = List.unmodifiable(partyAfter),
        actionsPerformed = List.unmodifiable(actionsPerformed),
        attackDamageByMember = List.unmodifiable(attackDamageByMember),
+       healingAmountByMember = List.unmodifiable(healingAmountByMember),
+       healingTargetByMember = List.unmodifiable(healingTargetByMember),
        experienceGainedByMember = List.unmodifiable(experienceGainedByMember),
        leveledUpByMember = List.unmodifiable(leveledUpByMember);
 
@@ -74,6 +84,8 @@ final class AttackResult {
   final List<PartyMemberState> partyAfter;
   final List<CombatAction?> actionsPerformed;
   final List<int> attackDamageByMember;
+  final List<int> healingAmountByMember;
+  final List<int?> healingTargetByMember;
   final List<int> experienceGainedByMember;
   final List<bool> leveledUpByMember;
   final int enemyHpAfter;
@@ -122,6 +134,13 @@ final class GameState {
           'Each member HP must be between 0 and ${member.maxHp}.',
         );
       }
+      if (member.healingItems < 0) {
+        throw ArgumentError.value(
+          member.healingItems,
+          'party',
+          'Each member must have a non-negative healing item count.',
+        );
+      }
     }
     if (enemyHp < 1 || enemyHp > maxEnemyHp) {
       throw ArgumentError.value(
@@ -134,6 +153,44 @@ final class GameState {
       player: player,
       party: party,
       enemyHp: enemyHp,
+      enemyDefeated: false,
+      hasReturned: false,
+    );
+  }
+
+  factory GameState.exploration({
+    PlayerState player = PlayerState.initial,
+    List<PartyMemberState> party = initialParty,
+  }) {
+    if (party.length != 2 || party.every((member) => !member.isAlive)) {
+      throw ArgumentError.value(
+        party,
+        'party',
+        'Must contain exactly two members and at least one living member.',
+      );
+    }
+    for (final member in party) {
+      if (member.hp < 0 ||
+          member.hp > member.maxHp ||
+          member.healingItems < 0) {
+        throw ArgumentError.value(
+          member,
+          'party',
+          'Each member must have valid HP and healing item count.',
+        );
+      }
+    }
+    if (!DungeonMap.fixed.isWalkable(player.position)) {
+      throw ArgumentError.value(
+        player,
+        'player',
+        'Must be on a walkable position.',
+      );
+    }
+    return GameState._(
+      player: player,
+      party: party,
+      enemyHp: null,
       enemyDefeated: false,
       hasReturned: false,
     );
@@ -167,6 +224,7 @@ final class GameState {
         {
           'experience': member.progression.experience,
           'hp': member.hp,
+          'healingItems': member.healingItems,
         },
     ],
     'enemyDefeated': enemyDefeated,
@@ -211,13 +269,18 @@ final class GameState {
       }
       final experience = item['experience'];
       final hp = item['hp'];
+      final healingItems = item['healingItems'] ?? 3;
       if (experience is! int || hp is! int) {
         throw const FormatException('Invalid saved party member.');
+      }
+      if (healingItems is! int || healingItems < 0) {
+        throw const FormatException('Invalid saved healing item count.');
       }
       party.add(
         PartyMemberState(
           progression: PlayerProgression.fromExperience(experience),
           hp: hp,
+          healingItems: healingItems,
         ),
       );
     }
@@ -284,7 +347,57 @@ final class GameState {
     return _withPlayer(player.turnRight());
   }
 
-  AttackResult executeTurn(List<CombatAction?> actions) {
+  GameState useHealingItem({
+    required int sourceIndex,
+    required int targetIndex,
+  }) {
+    _requireExploration();
+    if (sourceIndex < 0 ||
+        sourceIndex >= party.length ||
+        targetIndex < 0 ||
+        targetIndex >= party.length) {
+      throw ArgumentError.value(
+        [sourceIndex, targetIndex],
+        'item indexes',
+        'Must identify party members.',
+      );
+    }
+    final source = party[sourceIndex];
+    final target = party[targetIndex];
+    if (!source.isAlive || source.healingItems < 1) {
+      throw StateError('The healing item cannot be used.');
+    }
+    if (!target.isAlive) {
+      throw StateError('The target is defeated.');
+    }
+
+    final updatedParty = List<PartyMemberState>.of(party);
+    updatedParty[sourceIndex] = PartyMemberState(
+      progression: source.progression,
+      hp: source.hp,
+      healingItems: source.healingItems - 1,
+    );
+    final healedHp = target.hp + 5;
+    updatedParty[targetIndex] = PartyMemberState(
+      progression: target.progression,
+      hp: healedHp > target.maxHp ? target.maxHp : healedHp,
+      healingItems: targetIndex == sourceIndex
+          ? source.healingItems - 1
+          : target.healingItems,
+    );
+    return GameState._(
+      player: player,
+      party: updatedParty,
+      enemyHp: enemyHp,
+      enemyDefeated: enemyDefeated,
+      hasReturned: hasReturned,
+    );
+  }
+
+  AttackResult executeTurn(
+    List<CombatAction?> actions, {
+    List<int?>? itemTargets,
+  }) {
     final currentEnemyHp = enemyHp;
     if (currentEnemyHp == null) {
       throw StateError('Cannot execute a turn outside battle.');
@@ -300,10 +413,21 @@ final class GameState {
         'Each living member must have an action and each KO member must not.',
       );
     }
+    final resolvedItemTargets =
+        itemTargets ?? List<int?>.filled(party.length, null);
+    if (resolvedItemTargets.length != party.length) {
+      throw ArgumentError.value(
+        resolvedItemTargets,
+        'itemTargets',
+        'Each action must have a matching item target slot.',
+      );
+    }
 
     var remainingEnemyHp = currentEnemyHp;
     final remainingParty = List<PartyMemberState>.of(party);
     final attackDamageByMember = List<int>.filled(party.length, 0);
+    final healingAmountByMember = List<int>.filled(party.length, 0);
+    final healingTargetByMember = List<int?>.filled(party.length, null);
     final actionsPerformed = List<CombatAction?>.filled(party.length, null);
 
     for (var index = 0; index < party.length; index++) {
@@ -311,6 +435,41 @@ final class GameState {
       if (action == null) continue;
       actionsPerformed[index] = action;
       if (action == CombatAction.wait) continue;
+      if (action == CombatAction.useItem) {
+        final source = remainingParty[index];
+        if (source.healingItems < 1) {
+          throw StateError('The healing item cannot be used.');
+        }
+        final targetIndex = resolvedItemTargets[index];
+        if (targetIndex == null ||
+            targetIndex < 0 ||
+            targetIndex >= remainingParty.length ||
+            !remainingParty[targetIndex].isAlive) {
+          throw ArgumentError.value(
+            targetIndex,
+            'itemTargets',
+            'The healing item target must be a living party member.',
+          );
+        }
+        final target = remainingParty[targetIndex];
+        final healedHp = target.hp + 5;
+        final nextHp = healedHp > target.maxHp ? target.maxHp : healedHp;
+        healingAmountByMember[index] = nextHp - target.hp;
+        healingTargetByMember[index] = targetIndex;
+        remainingParty[index] = PartyMemberState(
+          progression: source.progression,
+          hp: source.hp,
+          healingItems: source.healingItems - 1,
+        );
+        remainingParty[targetIndex] = PartyMemberState(
+          progression: target.progression,
+          hp: nextHp,
+          healingItems: targetIndex == index
+              ? source.healingItems - 1
+              : target.healingItems,
+        );
+        continue;
+      }
 
       final damage = remainingEnemyHp < playerDamage
           ? remainingEnemyHp
@@ -332,6 +491,7 @@ final class GameState {
         remainingParty[counterTargetIndex] = PartyMemberState(
           progression: target.progression,
           hp: target.hp - counterDamage,
+          healingItems: target.healingItems,
         );
       }
     }
@@ -353,6 +513,7 @@ final class GameState {
         remainingParty[index] = PartyMemberState(
           progression: progression,
           hp: member.hp,
+          healingItems: member.healingItems,
         );
         experienceGainedByMember[index] = PlayerProgression.victoryExperience;
         leveledUpByMember[index] = progression.level > member.progression.level;
@@ -383,6 +544,8 @@ final class GameState {
       partyAfter: remainingParty,
       actionsPerformed: actionsPerformed,
       attackDamageByMember: attackDamageByMember,
+      healingAmountByMember: healingAmountByMember,
+      healingTargetByMember: healingTargetByMember,
       experienceGainedByMember: experienceGainedByMember,
       leveledUpByMember: leveledUpByMember,
       enemyHpAfter: remainingEnemyHp,
@@ -402,7 +565,11 @@ final class GameState {
     player: PlayerState.initial,
     party: [
       for (final member in party)
-        PartyMemberState(progression: member.progression, hp: member.maxHp),
+        PartyMemberState(
+          progression: member.progression,
+          hp: member.maxHp,
+          healingItems: member.healingItems,
+        ),
     ],
     enemyHp: null,
     enemyDefeated: false,
